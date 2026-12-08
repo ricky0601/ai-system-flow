@@ -94,6 +94,29 @@ test('agent commands use Codex without a project config', async () => {
   assert.match(loginWithWrongMethod.stderr, /Codex is logged in with an API key or another method/);
 });
 
+test('agent commands read only the agent from the config', async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  const config = path.join(cwd, 'ai-system-flow.config.json');
+  await writeFile(config, JSON.stringify({ agent: 'codex', port: 'not a port' }));
+  const status = await run(['agent', 'status'], cwd, env);
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.stdout.trim(), 'Codex: logged in with ChatGPT.');
+  const login = await run(['agent', 'login', '--device-auth'], cwd, env);
+  assert.equal(login.code, 0, login.stderr);
+
+  for (const [content, pattern] of [
+    [JSON.stringify({ agent: 'gemini' }), /"agent" must be one of: codex, claude\./],
+    ['{', /is not valid JSON/],
+    ['[]', /must contain a JSON object/],
+  ]) {
+    await writeFile(config, content);
+    const invalid = await run(['agent', 'status'], cwd, env);
+    assert.equal(invalid.code, 1, content);
+    assert.match(invalid.stderr, pattern);
+  }
+});
+
 test('start validates the agent and requires its login only when not reusing', async () => {
   const cwd = await tempDir();
   const env = await fakeCodexEnv();

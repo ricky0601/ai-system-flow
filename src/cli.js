@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { AGENTS, DEFAULT_AGENT } from './agents/index.js';
+import { AGENTS } from './agents/index.js';
 import { analyzeProject, ANALYSIS_VERSION, formatDuration } from './analyze.js';
 import { createFileCache } from './cache.js';
-import { CONFIG_FILE, ConfigError, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
+import { CONFIG_FILE, loadAgentSetting, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
 import { scanProject } from './scan.js';
 import { startServer } from './server.js';
 
@@ -80,12 +80,7 @@ function effectiveModel(config) {
 
 /** The agent from the project config, or the default when there is no config yet. */
 async function selectedAgent(cwd) {
-  try {
-    return AGENTS[(await loadConfig(cwd)).agent];
-  } catch (error) {
-    if (error instanceof ConfigError && error.message.startsWith(`${CONFIG_FILE} not found`)) return AGENTS[DEFAULT_AGENT];
-    throw error;
-  }
+  return AGENTS[await loadAgentSetting(cwd)];
 }
 
 async function agentLogin({ cwd, flags, out }) {
