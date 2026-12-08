@@ -65,6 +65,14 @@ test('stops the run when the session could do more than answer', () => {
   assert.equal(inspectClaudeEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'StructuredOutput' }] } }, state), null);
   assert.throws(() => inspectClaudeEvent({ type: 'assistant', message: { content: [{ type: 'image' }] } }, state), /disallowed action \(image\)/);
   assert.equal(inspectClaudeEvent({ ...INIT, plugins: [{ source: 'cc-plugin-privacy@builtin' }] }, {}), null);
+  assert.throws(() => inspectClaudeEvent({ type: 'stream_event', event: {} }, state), /event that cannot be checked \(stream_event\)/);
+  assert.throws(() => inspectClaudeEvent({}, state), /event that cannot be checked \(no type\)/);
+  assert.throws(() => inspectClaudeEvent({ type: 'assistant', message: { content: 'text' } }, state), /message that cannot be checked/);
+  assert.throws(() => inspectClaudeEvent({ type: 'user', message: {} }, state), /message that cannot be checked/);
+  assert.throws(() => inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: false }, {}), /did not report its session setup/);
+  assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: true, result: 'failed' }, {}), null);
+  assert.equal(inspectClaudeEvent({ type: 'rate_limit_event', rate_limit_info: {} }, state), null);
+  assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: false }, state), null);
   assert.equal(inspectClaudeEvent({ type: 'assistant', message: { content: [{ type: 'thinking' }, { type: 'text', text: 'ok' }] } }, state), null);
 });
 
