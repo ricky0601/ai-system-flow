@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { AgentError, codexExecArgs, inspectCodexEvent, usageFromEvent } from '../src/agents/codex.js';
+
+test('runs Codex without shell, web search, plugins, or Git, in a read-only sandbox', () => {
+  const args = codexExecArgs({ workDir: '/w', schemaFile: '/s.json', outputFile: '/o.json' });
+  const disabled = args.flatMap((arg, i) => (arg === '--disable' ? [args[i + 1]] : []));
+  assert.deepEqual(disabled, ['shell_tool', 'unified_exec', 'shell_snapshot', 'multi_agent', 'plugins']);
+  for (const expected of ['--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--ignore-rules', 'web_search="disabled"']) {
+    assert.ok(args.includes(expected), expected);
+  }
+  assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
+  assert.equal(args[args.indexOf('-a') + 1], 'never');
+  assert.equal(args[args.indexOf('-C') + 1], '/w');
+});
+
+test('stops the run when the model tries to use a tool', () => {
+  assert.equal(inspectCodexEvent({ type: 'item.completed', item: { type: 'agent_message' } }), null);
+  assert.equal(inspectCodexEvent({ type: 'item.started', item: { type: 'reasoning' } }), null);
+  for (const type of ['command_execution', 'file_change', 'web_search', 'mcp_tool_call']) {
+    assert.throws(() => inspectCodexEvent({ type: 'item.started', item: { type } }), AgentError);
+  }
+  assert.equal(inspectCodexEvent({ type: 'turn.failed', error: { message: 'usage limit' } }), 'usage limit');
+});
+
+test('reads token usage from turn.completed', () => {
+  assert.deepEqual(usageFromEvent({ type: 'turn.completed', usage: { input_tokens: 120, cached_input_tokens: 20, cache_write_input_tokens: 0, output_tokens: 30, reasoning_output_tokens: 12 } }),
+    { inputTokens: 120, cachedInputTokens: 20, outputTokens: 30, reasoningOutputTokens: 12 });
+  assert.equal(usageFromEvent({ type: 'turn.started' }), null);
+});
