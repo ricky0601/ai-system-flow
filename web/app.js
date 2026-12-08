@@ -1101,7 +1101,7 @@ async function main() {
   $('drawer-close').setAttribute('aria-label', t('closeDetails'));
   document.querySelector('.brand').setAttribute('aria-label', t('brandHome'));
   state.components = new Map(components.map((component) => [component.id, component]));
-  document.title = `${project.name} · Flowvellum`;
+  document.title = `${project.name} · ai-system-flow`;
   $('project').replaceChildren(
     el('span', { class: 'project-name' }, project.name),
     el('span', { class: 'project-meta' }, `${t('files', coverage.totals.files)} · ${formatDate(generatedAt)}`));

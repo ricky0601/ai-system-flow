@@ -1,11 +1,11 @@
 {
-  "name": "flowvellum",
+  "name": "ai-system-flow",
   "version": "0.1.0",
   "private": true,
   "description": "Visualize local project architecture and workflows with your own AI agent.",
   "type": "module",
   "bin": {
-    "flowvellum": "bin/flowvellum.js"
+    "ai-system-flow": "bin/ai-system-flow.js"
   },
   "files": [
     "bin",

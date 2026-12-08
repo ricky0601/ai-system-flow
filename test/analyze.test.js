@@ -161,7 +161,7 @@ test('switching language re-runs only the synthesis, in the new language', async
   assert.match(english[1].prompt, /in English\./);
   assert.deepEqual(korean.map((call) => call.schema), [SYNTHESIS_SCHEMA]);
   assert.match(korean[0].prompt, /in Korean, even though the facts are in English/);
-  assert.match(korean[0].prompt, /folder is named "shop"\. Flowvellum is only the tool/);
+  assert.match(korean[0].prompt, /folder is named "shop"\. ai-system-flow is only the tool/);
   const hints = JSON.parse(korean[0].prompt.match(/Previous analysis[^\n]*\n(.*)\n/)[1]);
   assert.deepEqual(hints.components[0], ['api:routes', 'api'], 'names from another language are not passed on');
   assert.deepEqual(hints.flows, [['create-order']]);

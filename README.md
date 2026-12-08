@@ -1,23 +1,23 @@
-# flowvellum
+# ai-system-flow
 
 Visualize local project architecture and workflows with your own AI agent.
 
-Flowvellum reads a local project folder, asks **your** agent to map its architecture and system workflows, and shows the result in a local web view. Every connection links to the source lines the agent cited.
+ai-system-flow reads a local project folder, asks **your** agent to map its architecture and system workflows, and shows the result in a local web view. Every connection links to the source lines the agent cited.
 
 ## Usage
 
 ```sh
-npm install --save-dev flowvellum
-npx flowvellum init          # creates flowvellum.config.json
-npx flowvellum agent login   # signs in to Codex with your ChatGPT account
-npx flowvellum start         # analyzes the project and opens http://127.0.0.1:4317
+npm install --save-dev ai-system-flow
+npx ai-system-flow init          # creates ai-system-flow.config.json
+npx ai-system-flow agent login   # signs in to Codex with your ChatGPT account
+npx ai-system-flow start         # analyzes the project and opens http://127.0.0.1:4317
 ```
 
-`flowvellum start --reuse` shows the last saved analysis (`.flowvellum/analysis.json`) without calling the agent again. Add `.flowvellum/` to `.gitignore`.
+`ai-system-flow start --reuse` shows the last saved analysis (`.ai-system-flow/analysis.json`) without calling the agent again. Add `.ai-system-flow/` to `.gitignore`.
 
 ## Configuration
 
-`flowvellum.config.json`:
+`ai-system-flow.config.json`:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -31,17 +31,17 @@ npx flowvellum start         # analyzes the project and opens http://127.0.0.1:4
 
 ## What is read and sent
 
-- Only regular text files under `include` are read. Flowvellum never runs Git, never reads `.git`, never follows symlinks, and never leaves the project folder.
+- Only regular text files under `include` are read. ai-system-flow never runs Git, never reads `.git`, never follows symlinks, and never leaves the project folder.
 - Likely secret files (`.env`, `*.pem`, `*.key`, `.npmrc`, ...) are skipped, and common token formats are redacted before sending.
 - The web view's **Coverage** tab lists every analyzed file and every skipped path with the reason.
-- File contents are sent to Codex, which processes them in OpenAI's cloud under your ChatGPT account. Flowvellum itself runs no server and stores no credentials; authentication is handled by the official Codex CLI.
+- File contents are sent to Codex, which processes them in OpenAI's cloud under your ChatGPT account. ai-system-flow itself runs no server and stores no credentials; authentication is handled by the official Codex CLI.
 - Codex runs with shell, web search, plugins, and user config disabled, in an empty read-only working folder. The run is aborted if the model attempts any tool call.
 
 ## How analysis works
 
 1. Files are split into batches with line numbers.
 2. For each batch, Codex extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.
-3. Flowvellum checks each citation against the file it sent. Facts whose quote does not exist at the cited line are discarded.
+3. ai-system-flow checks each citation against the file it sent. Facts whose quote does not exist at the cited line are discarded.
 4. Codex synthesizes the architecture and the main workflows from the remaining facts only.
 5. Connections and steps backed by a checked citation are shown as **Cited in code**; the rest as **Inferred**. A citation proves that the quoted line exists, not that the agent's interpretation of it is correct, so review the evidence for important decisions.
 

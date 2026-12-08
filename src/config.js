@@ -1,8 +1,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export const CONFIG_FILE = 'flowvellum.config.json';
-export const OUTPUT_DIR = '.flowvellum';
+export const CONFIG_FILE = 'ai-system-flow.config.json';
+export const OUTPUT_DIR = '.ai-system-flow';
 export const SUPPORTED_AGENTS = Object.freeze(['codex']);
 export const SUPPORTED_LANGUAGES = Object.freeze(['en', 'ko']);
 // Region or upper-case forms people commonly write, mapped to a language code.
@@ -72,7 +72,7 @@ export async function loadConfig(root) {
   try {
     raw = await readFile(path.join(root, CONFIG_FILE), 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') throw new ConfigError(`${CONFIG_FILE} not found. Run "flowvellum init" first.`);
+    if (error.code === 'ENOENT') throw new ConfigError(`${CONFIG_FILE} not found. Run "ai-system-flow init" first.`);
     throw error;
   }
   let data;

@@ -1,10 +1,10 @@
 // Interface strings. Agent-written text (overview, names, steps) arrives
-// already in the configured language; these cover everything Flowvellum says.
+// already in the configured language; these cover everything ai-system-flow says.
 
 const en = {
   locale: 'en-US',
   loading: 'Loading analysis',
-  brandHome: 'Flowvellum home',
+  brandHome: 'ai-system-flow home',
   views: 'Views',
   closeDetails: 'Close details',
   back: 'Back',
@@ -96,7 +96,7 @@ const en = {
 const ko = {
   locale: 'ko-KR',
   loading: '분석 결과를 불러오는 중',
-  brandHome: 'Flowvellum 처음으로',
+  brandHome: 'ai-system-flow 처음으로',
   views: '보기',
   closeDetails: '상세 닫기',
   back: '이전',
@@ -190,7 +190,7 @@ const ko = {
   },
   reasons_: {
     'Git metadata': 'Git 메타데이터',
-    'Flowvellum file': 'Flowvellum 파일',
+    'ai-system-flow file': 'ai-system-flow 파일',
     'excluded by config': '설정에서 제외',
     'ignored by .gitignore': '.gitignore에서 제외',
     'symlink not followed': '심볼릭 링크 (따라가지 않음)',

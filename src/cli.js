@@ -8,7 +8,7 @@ import { CONFIG_FILE, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './confi
 import { scanProject } from './scan.js';
 import { startServer } from './server.js';
 
-export const HELP = `Usage: flowvellum <command> [options]
+export const HELP = `Usage: ai-system-flow <command> [options]
 
 Commands:
   init           Create ${CONFIG_FILE} in the current folder
@@ -54,7 +54,7 @@ export async function main(argv, { cwd = process.cwd(), out = console.log, err =
     return await command.run({ cwd, flags, out });
   } catch (error) {
     if (error instanceof UsageError) {
-      err(`${error.message} Run "flowvellum --help" for usage.`);
+      err(`${error.message} Run "ai-system-flow --help" for usage.`);
       return 1;
     }
     err(`Error: ${error.message}`);
@@ -67,8 +67,8 @@ async function init({ cwd, out }) {
   out(`Created ${CONFIG_FILE}.`);
   out('Next steps:');
   out('  1. Edit "include" and "exclude" to choose which folders are read.');
-  out('  2. Run "flowvellum agent login" to sign in to Codex with ChatGPT.');
-  out('  3. Run "flowvellum start".');
+  out('  2. Run "ai-system-flow agent login" to sign in to Codex with ChatGPT.');
+  out('  3. Run "ai-system-flow start".');
   out(`Tip: add ${OUTPUT_DIR}/ to .gitignore.`);
   return 0;
 }
@@ -83,14 +83,14 @@ async function agentLogin({ flags, out }) {
 async function agentStatus({ out }) {
   const status = await getCodexLoginStatus();
   if (!status.loggedIn) {
-    out('Codex: not logged in. Run "flowvellum agent login".');
+    out('Codex: not logged in. Run "ai-system-flow agent login".');
     return 1;
   }
-  out(status.method === 'chatgpt' ? 'Codex: logged in with ChatGPT.' : 'Codex: logged in, but not with ChatGPT. Run "flowvellum agent login".');
+  out(status.method === 'chatgpt' ? 'Codex: logged in with ChatGPT.' : 'Codex: logged in, but not with ChatGPT. Run "ai-system-flow agent login".');
   return status.method === 'chatgpt' ? 0 : 1;
 }
 
-/** Scans the folder, analyzes it with the agent, and saves .flowvellum/analysis.json. */
+/** Scans the folder, analyzes it with the agent, and saves .ai-system-flow/analysis.json. */
 export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent }) {
   const outputDir = path.join(cwd, OUTPUT_DIR);
   out('Reading project files...');
@@ -127,13 +127,13 @@ async function start({ cwd, flags, out }) {
     try {
       analysis = JSON.parse(await readFile(outputFile, 'utf8'));
     } catch (error) {
-      if (error.code === 'ENOENT') throw new Error('No saved analysis found. Run "flowvellum start" without --reuse first.');
+      if (error.code === 'ENOENT') throw new Error('No saved analysis found. Run "ai-system-flow start" without --reuse first.');
       throw error;
     }
-    if (analysis?.version !== ANALYSIS_VERSION) throw new Error('The saved analysis was created by another Flowvellum version. Run "flowvellum start" without --reuse.');
+    if (analysis?.version !== ANALYSIS_VERSION) throw new Error('The saved analysis was created by another ai-system-flow version. Run "ai-system-flow start" without --reuse.');
     const savedLanguage = analysis.language ?? 'en';
     if (savedLanguage !== config.language) {
-      out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "flowvellum start" without --reuse to regenerate it; only the final synthesis step runs again.`);
+      out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "ai-system-flow start" without --reuse to regenerate it; only the final synthesis step runs again.`);
     }
   } else {
     if (flags.has('--fresh') && flags.has('--reuse')) throw new UsageError('Use either --reuse or --fresh, not both.');
@@ -148,7 +148,7 @@ async function start({ cwd, flags, out }) {
     if (error.code === 'EADDRINUSE') throw new Error(`Port ${config.port} is already in use. Change "port" in ${CONFIG_FILE}.`);
     throw error;
   }
-  out(`Flowvellum is running at ${server.url} (press Ctrl+C to stop)`);
+  out(`ai-system-flow is running at ${server.url} (press Ctrl+C to stop)`);
   if (!flags.has('--no-open')) openBrowser(server.url);
   return 0;
 }

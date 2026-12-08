@@ -11,7 +11,7 @@ const TRIGGER_RULES = `Trigger wording (use the form that matches what the code 
 // The prompt depends only on the batch content so identical batches can reuse
 // cached results across runs.
 export function extractionPrompt(batch) {
-  return `You are the repository analysis engine for Flowvellum, a tool that visualizes a project's architecture and system workflows.
+  return `You are the repository analysis engine for ai-system-flow, a tool that visualizes a project's architecture and system workflows.
 
 You are given one batch of files from a local project. Other batches are analyzed separately and merged later, so use stable component ids.
 
@@ -58,15 +58,15 @@ const LANGUAGE_RULES = {
 export function synthesisPrompt(factsJson, { target, previous = null, language = 'en', projectName = '' }) {
   const languageRule = `${LANGUAGE_RULES[language] ?? LANGUAGE_RULES.en} Keep component ids, flow ids, file paths, code identifiers, HTTP methods, URL paths, and UI labels quoted from the code exactly as they are.`;
   const subject = projectName
-    ? `The analyzed project folder is named "${projectName}". Flowvellum is only the tool producing this map; never call the analyzed system Flowvellum.`
-    : 'Flowvellum is only the tool producing this map; never call the analyzed system Flowvellum.';
+    ? `The analyzed project folder is named "${projectName}". ai-system-flow is only the tool producing this map; never call the analyzed system ai-system-flow.`
+    : 'ai-system-flow is only the tool producing this map; never call the analyzed system ai-system-flow.';
   const continuity = previous
     ? `
 Previous analysis of this project (JSON). Keep its component ids and grouping and its flow ids wherever the facts still support them; change them only when the facts require it. Reuse its names and titles only when they already follow the language rule above:
 ${JSON.stringify(previous)}
 `
     : '';
-  return `You are the synthesis stage of Flowvellum, a tool that visualizes a project's architecture and system workflows.
+  return `You are the synthesis stage of ai-system-flow, a tool that visualizes a project's architecture and system workflows.
 
 Below are facts extracted from every analyzed file of a local project. Each relation and entrypoint has an evidence id (E1, E2, ...) that was verified against the source code. ${subject}
 

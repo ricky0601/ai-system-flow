@@ -23,8 +23,8 @@ test('reads only regular text files inside the folder and reports what it skippe
     'image.bin': Buffer.from([1, 0, 2]),
     'big.txt': 'x'.repeat(2000),
     'latin1.txt': Buffer.from([0xe9, 0x41]),
-    'flowvellum.config.json': '{}',
-    '.flowvellum/analysis.json': '{}',
+    'ai-system-flow.config.json': '{}',
+    '.ai-system-flow/analysis.json': '{}',
   });
   await symlink(outside, path.join(root, 'linked-dir'));
   await symlink(path.join(outside, 'secret.js'), path.join(root, 'src/linked.js'));
@@ -37,11 +37,11 @@ test('reads only regular text files inside the folder and reports what it skippe
   const reasons = Object.fromEntries(scan.skipped.map((item) => [item.path, item.reason]));
   assert.deepEqual(reasons, {
     '.env': 'possible secret file',
-    '.flowvellum': 'Flowvellum file',
+    '.ai-system-flow': 'ai-system-flow file',
     '.git': 'Git metadata',
     'big.txt': 'larger than limits.maxFileBytes',
     'deploy/key.pem': 'possible secret file',
-    'flowvellum.config.json': 'Flowvellum file',
+    'ai-system-flow.config.json': 'ai-system-flow file',
     'image.bin': 'binary file',
     'latin1.txt': 'not UTF-8 text',
     'linked-dir': 'symlink not followed',

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { after } from 'node:test';
 
 export async function tempDir() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'flowvellum-test-'));
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-test-'));
   after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }

@@ -82,7 +82,7 @@ export async function analyzeProject({
   const facts = collectFacts(batches, calls.map((call) => call.output), fileIndex);
   const factsJson = compactFacts(scan.files, facts);
   if (factsJson.length > MAX_SYNTHESIS_CHARS) {
-    throw new AnalysisError('The project produced too many facts to synthesize in one pass. Narrow "include" or extend "exclude" in flowvellum.config.json.');
+    throw new AnalysisError('The project produced too many facts to synthesize in one pass. Narrow "include" or extend "exclude" in ai-system-flow.config.json.');
   }
 
   onProgress('Synthesizing architecture and workflows...');

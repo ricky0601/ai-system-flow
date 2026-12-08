@@ -180,7 +180,7 @@ export async function scanProject(root, config) {
       const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
       const abs = path.join(absDir, entry.name);
       if (entry.name === '.git') skip(rel, 'Git metadata');
-      else if (rel === OUTPUT_DIR || rel === CONFIG_FILE) skip(rel, 'Flowvellum file');
+      else if (rel === OUTPUT_DIR || rel === CONFIG_FILE) skip(rel, 'ai-system-flow file');
       else if (isExcluded(rel)) skip(rel, 'excluded by config');
       else if (entry.isSymbolicLink()) skip(rel, 'symlink not followed');
       else if (isGitignored(ignores, rel, entry.isDirectory())) skip(rel, 'ignored by .gitignore');
@@ -191,7 +191,7 @@ export async function scanProject(root, config) {
   }
 
   for (const include of config.include) {
-    if (include.split('/').includes('.git')) throw new ScanError(`Include path "${include}" points into Git metadata, which Flowvellum never reads.`);
+    if (include.split('/').includes('.git')) throw new ScanError(`Include path "${include}" points into Git metadata, which ai-system-flow never reads.`);
     const abs = include === '.' ? realRoot : path.join(realRoot, ...include.split('/'));
     let real;
     try {
@@ -204,7 +204,7 @@ export async function scanProject(root, config) {
       throw error;
     }
     if (real !== abs) {
-      throw new ScanError(`Include path "${include}" resolves through a symlink. Flowvellum only reads real paths inside the project folder.`);
+      throw new ScanError(`Include path "${include}" resolves through a symlink. ai-system-flow only reads real paths inside the project folder.`);
     }
     if (include !== '.' && isExcluded(include)) {
       skip(include, 'excluded by config');
