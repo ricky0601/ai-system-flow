@@ -1,8 +1,26 @@
 {
   "name": "ai-system-flow",
   "version": "0.1.0",
-  "private": true,
   "description": "Visualize local project architecture and workflows with your own AI agent.",
+  "keywords": [
+    "architecture",
+    "visualization",
+    "workflow",
+    "codex",
+    "ai",
+    "cli",
+    "code-analysis"
+  ],
+  "homepage": "https://github.com/ricky0601/ai-system-flow#readme",
+  "bugs": {
+    "url": "https://github.com/ricky0601/ai-system-flow/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ricky0601/ai-system-flow.git"
+  },
+  "license": "Apache-2.0",
+  "author": "Donggeon Han (https://github.com/ricky0601)",
   "type": "module",
   "bin": {
     "ai-system-flow": "bin/ai-system-flow.js"
@@ -10,11 +28,16 @@
   "files": [
     "bin",
     "src",
-    "web"
+    "web",
+    "NOTICE"
   ],
   "engines": {
     "node": ">=20"
   },
+  "os": [
+    "darwin",
+    "linux"
+  ],
   "scripts": {
     "test": "node --test test/*.test.js"
   }
