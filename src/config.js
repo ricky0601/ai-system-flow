@@ -6,6 +6,7 @@ export { SUPPORTED_AGENTS };
 export const CONFIG_FILE = 'ai-system-flow.config.json';
 export const OUTPUT_DIR = '.ai-system-flow';
 export const SUPPORTED_LANGUAGES = Object.freeze(['en', 'ko']);
+const AGENT_PROBLEM = `"agent" must be one of: ${SUPPORTED_AGENTS.join(', ')}.`;
 // Region or upper-case forms people commonly write, mapped to a language code.
 const LANGUAGE_ALIASES = { kr: 'ko', 'ko-kr': 'ko', us: 'en', 'en-us': 'en', 'en-gb': 'en', gb: 'en' };
 
@@ -70,20 +71,39 @@ export async function writeDefaultConfig(root) {
 }
 
 export async function loadConfig(root) {
+  const data = await readConfigFile(root);
+  if (data === undefined) throw new ConfigError(`${CONFIG_FILE} not found. Run "ai-system-flow init" first.`);
+  return validateConfig(data);
+}
+
+/**
+ * The configured agent, for "agent login" and "agent status": they need no
+ * other setting, so the rest of the config is not validated. Without a config
+ * file this is the default agent.
+ */
+export async function loadAgentSetting(root) {
+  const data = await readConfigFile(root);
+  if (data === undefined) return DEFAULT_AGENT;
+  if (!isPlainObject(data)) throw new ConfigError(`${CONFIG_FILE} must contain a JSON object.`);
+  const agent = data.agent ?? DEFAULT_AGENT;
+  if (!SUPPORTED_AGENTS.includes(agent)) throw new ConfigError(`Invalid ${CONFIG_FILE}:\n- ${AGENT_PROBLEM}`);
+  return agent;
+}
+
+/** The parsed config file, or undefined when there is none. */
+async function readConfigFile(root) {
   let raw;
   try {
     raw = await readFile(path.join(root, CONFIG_FILE), 'utf8');
   } catch (error) {
-    if (error.code === 'ENOENT') throw new ConfigError(`${CONFIG_FILE} not found. Run "ai-system-flow init" first.`);
+    if (error.code === 'ENOENT') return undefined;
     throw error;
   }
-  let data;
   try {
-    data = JSON.parse(raw);
+    return JSON.parse(raw);
   } catch (error) {
     throw new ConfigError(`${CONFIG_FILE} is not valid JSON: ${error.message}`);
   }
-  return validateConfig(data);
 }
 
 export function validateConfig(data) {
@@ -96,7 +116,7 @@ export function validateConfig(data) {
   }
 
   const agent = data.agent ?? defaults.agent;
-  if (!SUPPORTED_AGENTS.includes(agent)) errors.push(`"agent" must be one of: ${SUPPORTED_AGENTS.join(', ')}.`);
+  if (!SUPPORTED_AGENTS.includes(agent)) errors.push(AGENT_PROBLEM);
 
   // Starting with a letter or digit keeps a model name from being read as a CLI flag.
   const model = data.model ?? defaults.model;
