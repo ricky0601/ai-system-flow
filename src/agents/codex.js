@@ -158,7 +158,8 @@ export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
         throw new AgentError('Codex returned a response that is not valid JSON.');
       }
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      // A leftover temp folder must not replace the error that ended the run.
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
     }
   };
 }
@@ -204,12 +205,16 @@ function runCodex(args, { cwd, input, inherit = false, timeoutMs = 0, onLine } =
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (error) {
-        stopTree(child);
+      if (!error) return resolve(value);
+      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(error);
+      stopTree(child);
+      // Report only once the process has ended: on Windows a running Codex keeps
+      // its working folder locked, so cleaning up earlier would fail.
+      const giveUp = setTimeout(() => reject(error), 5000);
+      child.once('exit', () => {
+        clearTimeout(giveUp);
         reject(error);
-      } else {
-        resolve(value);
-      }
+      });
     };
     const emitLine = (line) => {
       if (!onLine || !line.trim()) return;
