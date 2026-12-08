@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { createCodexRunner, getCodexLoginStatus, loginCodex, requireChatGptLogin } from './agents/codex.js';
+import { AGENTS, DEFAULT_AGENT } from './agents/index.js';
 import { analyzeProject, ANALYSIS_VERSION, formatDuration } from './analyze.js';
 import { createFileCache } from './cache.js';
-import { CONFIG_FILE, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
+import { CONFIG_FILE, ConfigError, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
 import { scanProject } from './scan.js';
 import { startServer } from './server.js';
 
@@ -12,12 +12,12 @@ export const HELP = `Usage: ai-system-flow <command> [options]
 
 Commands:
   init           Create ${CONFIG_FILE} in the current folder
-  agent login    Sign in to Codex with your ChatGPT account
-  agent status   Show the Codex login status
+  agent login    Sign in to the agent set in ${CONFIG_FILE} (Codex if there is none)
+  agent status   Show the agent's login status
   start          Analyze the project with your agent and open the web view
 
 Options:
-  agent login --device-auth   Use device code login (remote or headless machines)
+  agent login --device-auth   Use device code login (Codex only; remote or headless machines)
   start --reuse               Show the last saved analysis without re-analyzing
   start --fresh               Re-analyze every file instead of reusing cached results
   start --no-open             Do not open the browser automatically
@@ -67,36 +67,50 @@ async function init({ cwd, out }) {
   out(`Created ${CONFIG_FILE}.`);
   out('Next steps:');
   out('  1. Edit "include" and "exclude" to choose which folders are read.');
-  out('  2. Run "ai-system-flow agent login" to sign in to Codex with ChatGPT.');
+  out('  2. Set "agent" to "codex" or "claude", then run "ai-system-flow agent login".');
   out('  3. Run "ai-system-flow start".');
   out(`Tip: add ${OUTPUT_DIR}/ to .gitignore.`);
   return 0;
 }
 
-async function agentLogin({ flags, out }) {
-  await loginCodex({ deviceAuth: flags.has('--device-auth') });
-  await requireChatGptLogin();
-  out('Codex is logged in with ChatGPT.');
+/** The model the agent runs with: the configured one, else the agent's default (none for Codex). */
+function effectiveModel(config) {
+  return config.model ?? AGENTS[config.agent].defaultModel ?? undefined;
+}
+
+/** The agent from the project config, or the default when there is no config yet. */
+async function selectedAgent(cwd) {
+  try {
+    return AGENTS[(await loadConfig(cwd)).agent];
+  } catch (error) {
+    if (error instanceof ConfigError && error.message.startsWith(`${CONFIG_FILE} not found`)) return AGENTS[DEFAULT_AGENT];
+    throw error;
+  }
+}
+
+async function agentLogin({ cwd, flags, out }) {
+  const agent = await selectedAgent(cwd);
+  if (flags.has('--device-auth') && !agent.supportsDeviceAuth) throw new UsageError(`"--device-auth" is not available for ${agent.label}.`);
+  await agent.login({ deviceAuth: flags.has('--device-auth') });
+  await agent.requireLogin();
+  out(agent.loginSuccessMessage);
   return 0;
 }
 
-async function agentStatus({ out }) {
-  const status = await getCodexLoginStatus();
-  if (!status.loggedIn) {
-    out('Codex: not logged in. Run "ai-system-flow agent login".');
-    return 1;
-  }
-  out(status.method === 'chatgpt' ? 'Codex: logged in with ChatGPT.' : 'Codex: logged in, but not with ChatGPT. Run "ai-system-flow agent login".');
-  return status.method === 'chatgpt' ? 0 : 1;
+async function agentStatus({ cwd, out }) {
+  const { ready, message } = await (await selectedAgent(cwd)).getLoginStatus();
+  out(message);
+  return ready ? 0 : 1;
 }
 
 /** Scans the folder, analyzes it with the agent, and saves .ai-system-flow/analysis.json. */
 export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent }) {
+  const agent = AGENTS[config.agent];
   const outputDir = path.join(cwd, OUTPUT_DIR);
   out('Reading project files...');
   const scan = await scanProject(cwd, config);
   out(`Read ${scan.totals.files} file(s) (${formatBytes(scan.totals.bytes)}), skipped ${scan.totals.skipped}.${scan.redactions ? ` Redacted ${scan.redactions} secret-like value(s).` : ''}`);
-  out('Sending the file contents to Codex with your ChatGPT account. Codex processes them in the cloud.');
+  out(agent.dataNotice);
   const cache = createFileCache(path.join(outputDir, 'cache'), { read: !fresh });
   let previous = null;
   try {
@@ -104,7 +118,7 @@ export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent
   } catch {
     // First run or unreadable file: analyze without continuity hints.
   }
-  const analysis = await analyzeProject({ scan, runAgent, cache, previous, language: config.language, onProgress: out, projectName: path.basename(scan.root) });
+  const analysis = await analyzeProject({ scan, runAgent, cache, previous, language: config.language, agent: config.agent, model: effectiveModel(config), onProgress: out, projectName: path.basename(scan.root) });
   await cache.prune();
   await mkdir(outputDir, { recursive: true });
   await writeFile(path.join(outputDir, 'analysis.json'), `${JSON.stringify(analysis, null, 2)}\n`);
@@ -135,10 +149,15 @@ async function start({ cwd, flags, out }) {
     if (savedLanguage !== config.language) {
       out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "ai-system-flow start" without --reuse to regenerate it; only the final synthesis step runs again.`);
     }
+    const savedAgent = analysis.agent?.type;
+    if (savedAgent && savedAgent !== config.agent) {
+      out(`Note: the saved analysis was made with "${savedAgent}" but "agent" is "${config.agent}". Run "ai-system-flow start" without --reuse to analyze with ${AGENTS[config.agent].label}.`);
+    }
   } else {
     if (flags.has('--fresh') && flags.has('--reuse')) throw new UsageError('Use either --reuse or --fresh, not both.');
-    await requireChatGptLogin();
-    analysis = await analyzeAndSave({ cwd, config, out, fresh: flags.has('--fresh'), runAgent: createCodexRunner() });
+    const agent = AGENTS[config.agent];
+    await agent.requireLogin();
+    analysis = await analyzeAndSave({ cwd, config, out, fresh: flags.has('--fresh'), runAgent: agent.createRunner({ model: effectiveModel(config) }) });
   }
 
   let server;

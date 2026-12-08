@@ -10,9 +10,11 @@ Run these in the project folder you want to analyze:
 
 ```sh
 npx ai-system-flow init          # creates ai-system-flow.config.json
-npx ai-system-flow agent login   # signs in to Codex with your ChatGPT account
+npx ai-system-flow agent login   # signs in to the configured agent (Codex by default)
 npx ai-system-flow start         # analyzes the project and opens http://127.0.0.1:4317
 ```
+
+To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json` before `agent login`.
 
 Or install the command once with `npm install -g ai-system-flow` and drop the `npx`. Installing it as a project dependency is not needed: it adds nothing to your `package.json`.
 
@@ -23,8 +25,8 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 | Command | What it does |
 |---|---|
 | `init` | Creates `ai-system-flow.config.json` in the current folder. |
-| `agent login` | Signs in to Codex with your ChatGPT account. Add `--device-auth` on remote or headless machines. |
-| `agent status` | Shows whether Codex is signed in with ChatGPT. |
+| `agent login` | Signs in to the agent set in the config (Codex when there is no config yet): Codex with your ChatGPT account, Claude Code with your Claude subscription. For Codex, add `--device-auth` on remote or headless machines. |
+| `agent status` | Shows whether the agent is signed in with the required account. |
 | `start` | Analyzes the project and opens the web view. |
 | `start --reuse` | Shows the last saved analysis without calling the agent. |
 | `start --fresh` | Re-analyzes every file instead of reusing cached results. |
@@ -32,7 +34,7 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 
 ## Time and usage
 
-Analysis runs on your ChatGPT account through Codex, so it counts toward your ChatGPT usage. As a reference point, a 206-file React project (1.3 MB of text):
+Analysis runs on your own subscription (ChatGPT through Codex, or Claude through Claude Code), so it counts toward that plan's usage. Switching agents analyzes everything again: cached results are kept per agent. As a reference point, with Codex, a 206-file React project (1.3 MB of text):
 
 | Run | Time | Agent calls | Input tokens |
 |---|---|---|---|
@@ -47,7 +49,8 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 
 | Option | Default | Meaning |
 |---|---|---|
-| `agent` | `"codex"` | Agent used for analysis. Only Codex CLI is supported. |
+| `agent` | `"codex"` | Agent used for analysis: `"codex"` (Codex CLI) or `"claude"` (Claude Code). |
+| `model` | `null` | Claude Code only: the model alias or full name, such as `"sonnet"`, `"opus"`, or `"claude-sonnet-5"`. `null` uses `"sonnet"`, which every Claude plan includes; your Claude Code default model and settings are not used. A model your plan does not include stops with a message, or uses your usage credits if you turned them on. Changing it analyzes everything again. Must stay `null` for Codex. |
 | `language` | `"en"` | Language of the web view and of the agent's descriptions: `"en"` or `"ko"` (`"KR"`, `"ko-KR"`, `"US"` are accepted too). Changing it re-runs only the final synthesis step; code, paths, and ids stay as written. |
 | `include` | `["."]` | Folders or files to read, relative to the project folder. |
 | `exclude` | dependencies, build output, lockfiles, tests, `docs`, licenses, changelogs, SVGs | Names or globs without `/` (`dist`, `*.test.*`) match a file or folder at any depth. Entries with `/` (`docs/generated`) match that path from the project root. |
@@ -61,22 +64,25 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - Only regular text files under `include` are read. ai-system-flow never runs Git, never reads `.git`, never follows symlinks, and never leaves the project folder. `.gitignore` files are read as plain text.
 - Likely secret files (`.env`, `*.pem`, `*.key`, `.npmrc`, ...) are skipped, and common token formats are redacted before sending.
 - The web view's **Coverage** tab lists every analyzed file and every skipped path with the reason.
-- File contents are sent to Codex, which processes them in OpenAI's cloud under your ChatGPT account. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official Codex CLI. The web view is served only on `127.0.0.1`.
+- File contents are sent to the configured agent: Codex processes them in OpenAI's cloud under your ChatGPT account, Claude Code in Anthropic's cloud under your Claude subscription. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official agent CLI. API-key variables are removed from the agent's environment, and an API-key or cloud-provider login is refused, so runs never bill an API key. The web view is served only on `127.0.0.1`.
 - Codex runs with shell, web search, plugins, and user config disabled, in an empty read-only working folder. The run is aborted if the model attempts any tool call.
+- Claude Code runs in safe mode in an empty working folder, with every tool, hook, MCP server, plugin, skill, `CLAUDE.md` file, and your user and project settings turned off; its only tool returns the structured answer. The run is aborted if the session starts with anything more, uses an API key, runs a hook, or the model attempts any other tool call.
 
 ## How analysis works
 
 1. Files are split into batches with line numbers.
-2. For each batch, Codex extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.
+2. For each batch, the agent extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.
 3. ai-system-flow checks each citation against the file it sent. Facts whose quote does not exist at the cited line are discarded.
-4. Codex synthesizes the architecture and the main workflows from the remaining facts only.
+4. The agent synthesizes the architecture and the main workflows from the remaining facts only.
 5. Connections and steps backed by a checked citation are shown as **Cited in code**; the rest as **Inferred**. A citation proves that the quoted line exists, not that the agent's interpretation of it is correct, so review the result like any other generated documentation.
 
 ## Requirements
 
 - Node.js 20 or later
-- [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT
-- macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how Codex is started on Windows, and locally on macOS; full analyses have been run on macOS.
+- One agent CLI:
+  - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT, or
+  - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated.
+- macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex.
 
 ## Contributing
 

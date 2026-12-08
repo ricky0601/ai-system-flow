@@ -129,6 +129,24 @@ test('reuses cached agent results, so an unchanged project needs no agent calls'
   assert.deepEqual(third.map((call) => call.schema), [EXTRACTION_SCHEMA]);
 });
 
+test('never reuses another agent\'s or model\'s cached results and records the agent', async () => {
+  const store = new Map();
+  const cache = { get: async (key) => store.get(key), set: async (key, value) => { store.set(key, value); } };
+  const codex = await analyzeProject({ scan, runAgent: fakeAgent([]), cache, projectName: 'shop' });
+  assert.deepEqual(codex.agent, { type: 'codex' });
+  const calls = [];
+  const claude = await analyzeProject({ scan, runAgent: fakeAgent(calls), cache, projectName: 'shop', agent: 'claude' });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(claude.agent, { type: 'claude' });
+
+  const otherModel = [];
+  await analyzeProject({ scan, runAgent: fakeAgent(otherModel), cache, projectName: 'shop', agent: 'claude', model: 'opus' });
+  assert.equal(otherModel.length, 2, 'another model is analyzed again');
+  const sameModel = [];
+  await analyzeProject({ scan, runAgent: fakeAgent(sameModel), cache, projectName: 'shop', agent: 'claude', model: 'opus' });
+  assert.equal(sameModel.length, 0);
+});
+
 test('passes the previous map as hints without breaking the synthesis cache', async () => {
   const store = new Map();
   const cache = { get: async (key) => store.get(key), set: async (key, value) => { store.set(key, value); } };

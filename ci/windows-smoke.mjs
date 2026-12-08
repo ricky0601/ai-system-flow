@@ -1,11 +1,13 @@
 // Runs on a Windows CI runner. Exercises the real spawn paths for Codex: the npm
 // shim entry run with Node, the shell fallback for other .cmd shims, stopping a
-// hung run, and the actual @openai/codex package when it is installed.
+// hung run, and the actual @openai/codex package when it is installed. Claude
+// Code is checked for argument quoting, refused wrappers, and stopping.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, resolveClaudeCommand } from '../src/agents/claude.js';
 import { codexExecArgs, createCodexRunner, getCodexLoginStatus, resolveCodexCommand } from '../src/agents/codex.js';
 
 assert.equal(process.platform, 'win32', 'this smoke test is for Windows');
@@ -57,6 +59,35 @@ await new Promise((resolve) => setTimeout(resolve, 1500));
 const pid = Number(await readFile(pidFile, 'utf8'));
 assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'hung codex process was stopped');
 console.log('ok - timeout stops the process tree');
+
+// Claude Code is started without a shell: its JSON and empty arguments must
+// reach it unchanged through Windows argv quoting. A claude.cmd wrapper is refused.
+const fakeClaude = fileURLToPath(new URL('./fake-claude.mjs', import.meta.url));
+const claudeCommand = { command: process.execPath, prefixArgs: [fakeClaude], shell: false };
+assert.deepEqual(await getClaudeLoginStatus({ command: claudeCommand }), { loggedIn: true, method: 'subscription' }, 'claude: login status');
+const claudeSchema = { type: 'object', properties: { a: { type: 'string', description: 'say "hi" & <bye> 100% ^ |' } } };
+const claudeRun = await createClaudeRunner({ command: claudeCommand })({ prompt, schema: claudeSchema });
+assert.deepEqual(claudeRun.output.args, claudeArgs({ schema: claudeSchema, model: 'sonnet' }), 'claude: arguments survive quoting');
+assert.equal(claudeRun.output.input, prompt, 'claude: prompt on stdin');
+console.log('ok - claude arguments');
+
+const claudeDir = path.join(base, 'claude shim');
+await mkdir(claudeDir);
+await writeFile(path.join(claudeDir, 'claude.cmd'), '@echo off\r\nexit /b 9\r\n');
+process.env.PATH = `${claudeDir};${originalPath}`;
+assert.equal(resolveClaudeCommand().shell, null, 'claude: plain shim is refused');
+await assert.rejects(getClaudeLoginStatus(), /claude\.cmd wrapper/);
+process.env.PATH = originalPath;
+console.log('ok - claude shim refused');
+
+const claudePidFile = path.join(base, 'claude-hang.pid');
+process.env.FAKE_CLAUDE_HANG = claudePidFile;
+await assert.rejects(createClaudeRunner({ command: claudeCommand, timeoutMs: 3000 })({ prompt: 'x', schema: {} }), /did not finish/);
+delete process.env.FAKE_CLAUDE_HANG;
+await new Promise((resolve) => setTimeout(resolve, 1500));
+const claudePid = Number(await readFile(claudePidFile, 'utf8'));
+assert.throws(() => process.kill(claudePid, 0), { code: 'ESRCH' }, 'hung claude process was stopped');
+console.log('ok - claude timeout stops the process tree');
 
 // The real package, when CI installed it: found and runnable, but not logged in.
 process.env.PATH = originalPath;

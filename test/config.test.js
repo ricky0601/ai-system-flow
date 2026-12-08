@@ -2,8 +2,23 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { CONFIG_FILE, ConfigError, defaultConfig, loadConfig, validateConfig, writeDefaultConfig } from '../src/config.js';
+import { AGENTS, DEFAULT_AGENT, SUPPORTED_AGENTS as REGISTERED_AGENTS } from '../src/agents/index.js';
+import { createCodexRunner, loginCodex, requireChatGptLogin } from '../src/agents/codex.js';
+import { CONFIG_FILE, ConfigError, SUPPORTED_AGENTS, defaultConfig, loadConfig, validateConfig, writeDefaultConfig } from '../src/config.js';
 import { tempDir } from './helpers.js';
+
+test('config accepts the agents in the registry, with Codex as the default', () => {
+  assert.equal(DEFAULT_AGENT, 'codex');
+  assert.equal(defaultConfig().agent, DEFAULT_AGENT);
+  assert.equal(SUPPORTED_AGENTS, REGISTERED_AGENTS);
+  assert.deepEqual(SUPPORTED_AGENTS, ['codex', 'claude']);
+  assert.equal(validateConfig({ agent: 'claude' }).agent, 'claude');
+  assert.equal(defaultConfig().model, null);
+  assert.deepEqual(Object.keys(AGENTS), SUPPORTED_AGENTS);
+  assert.equal(AGENTS.codex.login, loginCodex);
+  assert.equal(AGENTS.codex.requireLogin, requireChatGptLogin);
+  assert.equal(AGENTS.codex.createRunner, createCodexRunner);
+});
 
 test('default config is valid and round-trips through init', async () => {
   const dir = await tempDir();
@@ -44,4 +59,14 @@ test('normalizes include and exclude paths', () => {
   const config = validateConfig({ include: ['./src/', 'src', 'lib\\core'], exclude: ['./tmp/'] });
   assert.deepEqual(config.include, ['src', 'lib/core']);
   assert.deepEqual(config.exclude, ['tmp']);
+});
+
+test('accepts a model name for Claude Code only, never one that reads as a flag', () => {
+  for (const model of ['sonnet', 'opus', 'sonnet[1m]', 'claude-sonnet-5', null]) {
+    assert.equal(validateConfig({ agent: 'claude', model }).model, model);
+  }
+  for (const model of ['--dangerously-skip-permissions', '-p', '', 'two words', 5, ['opus']]) {
+    assert.throws(() => validateConfig({ agent: 'claude', model }), /"model" must be null or a model name/, JSON.stringify(model));
+  }
+  assert.throws(() => validateConfig({ model: 'gpt-5' }), /"model" is not supported for Codex yet/);
 });

@@ -1,17 +1,48 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access } from 'node:fs/promises';
+import { access, writeFile } from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { tempDir } from './helpers.js';
+import { ANALYSIS_VERSION } from '../src/analyze.js';
+import { tempDir, writeTree } from './helpers.js';
 
 const BIN = fileURLToPath(new URL('../bin/ai-system-flow.js', import.meta.url));
-const run = (args, cwd) => promisify(execFile)(process.execPath, [BIN, ...args], { cwd }).then(
+const run = (args, cwd, env) => promisify(execFile)(process.execPath, [BIN, ...args], { cwd, env }).then(
   (result) => ({ code: 0, ...result }),
   (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
 );
+
+async function fakeCodexEnv() {
+  const bin = await tempDir();
+  const entry = 'node_modules/@openai/codex/bin/codex.js';
+  await writeTree(bin, {
+    [entry]: `
+      const args = process.argv.slice(2).join(' ');
+      if (args === 'login status') {
+        if (process.env.FAKE_CODEX_LOGIN === 'none') process.exit(1);
+        console.log(process.env.FAKE_CODEX_LOGIN === 'chatgpt' ? 'Logged in using ChatGPT' : 'Logged in using an API key');
+      } else if (args === 'login --device-auth') {
+        process.exit(0);
+      } else if (args.startsWith('-a never exec ')) {
+        console.error('fake runner invoked');
+        process.exitCode = 1;
+      } else {
+        process.exitCode = 99;
+      }
+    `,
+  });
+  if (process.platform === 'win32') {
+    // The resolver runs the npm entry with Node, not this shim.
+    await writeFile(path.join(bin, 'codex.cmd'), '@echo off\r\nexit /b 99\r\n');
+  } else {
+    await writeFile(path.join(bin, 'codex'), '#!/bin/sh\nexec "$TEST_NODE" "$TEST_CODEX" "$@"\n', { mode: 0o755 });
+  }
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
+  return { ...env, PATH: bin, TEST_NODE: process.execPath, TEST_CODEX: path.join(bin, entry), FAKE_CODEX_LOGIN: 'chatgpt' };
+}
 
 test('prints help and rejects unknown commands or options', async () => {
   const cwd = await tempDir();
@@ -39,4 +70,107 @@ test('start without a config or saved analysis explains what to do', async () =>
   assert.match((await run(['start'], cwd)).stderr, /Run "ai-system-flow init" first/);
   await run(['init'], cwd);
   assert.match((await run(['start', '--reuse', '--no-open'], cwd)).stderr, /No saved analysis found/);
+});
+
+test('agent commands use Codex without a project config', async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  const login = await run(['agent', 'login', '--device-auth'], cwd, env);
+  assert.equal(login.code, 0, login.stderr);
+  assert.equal(login.stdout.trim(), 'Codex is logged in with ChatGPT.');
+
+  for (const [method, code, message] of [
+    ['chatgpt', 0, 'Codex: logged in with ChatGPT.'],
+    ['other', 1, 'Codex: logged in, but not with ChatGPT. Run "ai-system-flow agent login".'],
+    ['none', 1, 'Codex: not logged in. Run "ai-system-flow agent login".'],
+  ]) {
+    const status = await run(['agent', 'status'], cwd, { ...env, FAKE_CODEX_LOGIN: method });
+    assert.equal(status.code, code, status.stderr);
+    assert.equal(status.stdout.trim(), message);
+  }
+
+  const loginWithWrongMethod = await run(['agent', 'login', '--device-auth'], cwd, { ...env, FAKE_CODEX_LOGIN: 'other' });
+  assert.equal(loginWithWrongMethod.code, 1);
+  assert.match(loginWithWrongMethod.stderr, /Codex is logged in with an API key or another method/);
+});
+
+test('start validates the agent and requires its login only when not reusing', async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  const config = path.join(cwd, 'ai-system-flow.config.json');
+  await writeFile(config, JSON.stringify({ agent: 'gemini' }));
+  const invalid = await run(['start', '--no-open'], cwd, env);
+  assert.equal(invalid.code, 1);
+  assert.match(invalid.stderr, /"agent" must be one of: codex, claude\./);
+
+  await writeFile(config, JSON.stringify({ agent: 'codex', include: ['app.js'] }));
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
+  const loggedOut = { ...env, FAKE_CODEX_LOGIN: 'none' };
+  const start = await run(['start', '--no-open'], cwd, loggedOut);
+  assert.equal(start.code, 1);
+  assert.match(start.stderr, /Codex is not logged in/);
+  assert.equal(start.stdout, '');
+
+  const reuse = await run(['start', '--reuse', '--no-open'], cwd, loggedOut);
+  assert.equal(reuse.code, 1);
+  assert.match(reuse.stderr, /No saved analysis found/);
+
+  const analyze = await run(['start', '--no-open'], cwd, env);
+  assert.equal(analyze.code, 1);
+  assert.match(analyze.stderr, /Codex exited with an error: fake runner invoked/);
+});
+
+// Windows refuses .cmd wrappers for Claude Code and a fake claude.exe cannot be
+// made here; ci/windows-smoke.mjs covers starting it on Windows.
+test('agent commands and start follow the agent set in the config', { skip: process.platform === 'win32' && 'needs a fake claude on PATH' }, async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  const fake = fileURLToPath(new URL('../ci/fake-claude.mjs', import.meta.url));
+  await writeFile(path.join(env.PATH, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', include: ['app.js'] }));
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
+
+  const status = await run(['agent', 'status'], cwd, env);
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.stdout.trim(), 'Claude Code: logged in with a Claude subscription.');
+  const apiKey = await run(['agent', 'status'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'apikey' });
+  assert.equal(apiKey.code, 1);
+  assert.equal(apiKey.stdout.trim(), 'Claude Code: logged in, but not with a Claude subscription. Run "ai-system-flow agent login".');
+
+  const login = await run(['agent', 'login'], cwd, env);
+  assert.equal(login.code, 0, login.stderr);
+  assert.equal(login.stdout.trim(), 'Claude Code is logged in with your Claude subscription.');
+  const deviceAuth = await run(['agent', 'login', '--device-auth'], cwd, env);
+  assert.equal(deviceAuth.code, 1);
+  assert.match(deviceAuth.stderr, /"--device-auth" is not available for Claude Code/);
+
+  const loggedOut = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'none' });
+  assert.equal(loggedOut.code, 1);
+  assert.match(loggedOut.stderr, /Claude Code is not logged in/);
+
+  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', model: 'opus', include: ['app.js'] }));
+  const credits = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_MODE: 'credits' });
+  assert.equal(credits.code, 1);
+  assert.match(credits.stderr, /The model "opus" needs usage credits/);
+
+  const blocked = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_MODE: 'tool' });
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stdout, /Sending the file contents to Claude Code with your Claude subscription/);
+  assert.match(blocked.stderr, /Claude Code attempted a disallowed action \(Bash\)/);
+});
+
+test('start --reuse notes when the saved analysis came from another agent', async () => {
+  const cwd = await tempDir();
+  // A taken port makes start stop right after the note instead of serving.
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  try {
+    await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', port: blocker.address().port }));
+    await writeTree(cwd, { '.ai-system-flow/analysis.json': JSON.stringify({ version: ANALYSIS_VERSION, language: 'en', agent: { type: 'codex' } }) });
+    const reuse = await run(['start', '--reuse', '--no-open'], cwd);
+    assert.match(reuse.stdout, /made with "codex" but "agent" is "claude"/);
+    assert.match(reuse.stderr, /already in use/);
+  } finally {
+    blocker.close();
+  }
 });
