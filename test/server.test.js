@@ -26,6 +26,10 @@ test('serves the web view and analysis only to local hosts', async () => {
   assert.match(page.body, /<script type="module" src="\/app.js">/);
   assert.match(page.headers['content-security-policy'], /script-src 'self'/);
 
+  const i18n = await request(port, '/i18n.js');
+  assert.equal(i18n.status, 200);
+  assert.match(i18n.headers['content-type'], /javascript/);
+
   const api = await request(port, '/api/analysis', { host: `localhost:${port}` });
   assert.deepEqual(JSON.parse(api.body), { version: 1, flows: [] });
 

@@ -104,7 +104,7 @@ export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent
   } catch {
     // First run or unreadable file: analyze without continuity hints.
   }
-  const analysis = await analyzeProject({ scan, runAgent, cache, previous, onProgress: out, projectName: path.basename(scan.root) });
+  const analysis = await analyzeProject({ scan, runAgent, cache, previous, language: config.language, onProgress: out, projectName: path.basename(scan.root) });
   await cache.prune();
   await mkdir(outputDir, { recursive: true });
   await writeFile(path.join(outputDir, 'analysis.json'), `${JSON.stringify(analysis, null, 2)}\n`);
@@ -131,6 +131,10 @@ async function start({ cwd, flags, out }) {
       throw error;
     }
     if (analysis?.version !== ANALYSIS_VERSION) throw new Error('The saved analysis was created by another Flowvellum version. Run "flowvellum start" without --reuse.');
+    const savedLanguage = analysis.language ?? 'en';
+    if (savedLanguage !== config.language) {
+      out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "flowvellum start" without --reuse to regenerate it; only the final synthesis step runs again.`);
+    }
   } else {
     if (flags.has('--fresh') && flags.has('--reuse')) throw new UsageError('Use either --reuse or --fresh, not both.');
     await requireChatGptLogin();

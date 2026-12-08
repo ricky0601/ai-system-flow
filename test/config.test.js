@@ -32,6 +32,14 @@ test('rejects paths outside the project, unknown keys, and unsupported agents', 
   }
 });
 
+test('accepts language codes and common region forms', () => {
+  for (const [input, expected] of [['ko', 'ko'], ['KR', 'ko'], ['ko-KR', 'ko'], ['ko_KR', 'ko'], ['en', 'en'], ['US', 'en'], ['en-US', 'en']]) {
+    assert.equal(validateConfig({ language: input }).language, expected, input);
+  }
+  assert.equal(validateConfig({}).language, 'en');
+  assert.throws(() => validateConfig({ language: 'ja' }), /"language" must be one of: en, ko/);
+});
+
 test('normalizes include and exclude paths', () => {
   const config = validateConfig({ include: ['./src/', 'src', 'lib\\core'], exclude: ['./tmp/'] });
   assert.deepEqual(config.include, ['src', 'lib/core']);

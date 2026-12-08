@@ -50,16 +50,25 @@ export function componentTarget(fileCount) {
  * @param previous { components: [id, kind, name][], flows: [id, title][] } from
  *   the last analysis, or null. Keeps names and grouping stable between runs.
  */
-export function synthesisPrompt(factsJson, { target, previous = null }) {
+const LANGUAGE_RULES = {
+  en: 'Write overview, component names and descriptions, dependency labels, flow titles, summaries, step actions, gaps, and the human-readable part of triggers in English.',
+  ko: `Write overview, component names and descriptions, dependency labels, flow titles, summaries, step actions, gaps, and the human-readable part of triggers in Korean, even though the facts are in English. Translate component names too, for example "Character analysis" becomes "캐릭터 분석". Translate generic English words such as incident, service, or page. Keep proper nouns and product names (React, Vercel, Lost Ark) in their usual form. Write full sentences in the formal polite style ending in 습니다 or 합니다. Names, titles, and labels are noun phrases without a trailing period.`,
+};
+
+export function synthesisPrompt(factsJson, { target, previous = null, language = 'en', projectName = '' }) {
+  const languageRule = `${LANGUAGE_RULES[language] ?? LANGUAGE_RULES.en} Keep component ids, flow ids, file paths, code identifiers, HTTP methods, URL paths, and UI labels quoted from the code exactly as they are.`;
+  const subject = projectName
+    ? `The analyzed project folder is named "${projectName}". Flowvellum is only the tool producing this map; never call the analyzed system Flowvellum.`
+    : 'Flowvellum is only the tool producing this map; never call the analyzed system Flowvellum.';
   const continuity = previous
     ? `
-Previous analysis of this project (JSON). Keep its component ids, names, and grouping, and its flow ids and titles, wherever the facts still support them. Change them only when the facts require it:
+Previous analysis of this project (JSON). Keep its component ids and grouping and its flow ids wherever the facts still support them; change them only when the facts require it. Reuse its names and titles only when they already follow the language rule above:
 ${JSON.stringify(previous)}
 `
     : '';
   return `You are the synthesis stage of Flowvellum, a tool that visualizes a project's architecture and system workflows.
 
-Below are facts extracted from every analyzed file of a local project. Each relation and entrypoint has an evidence id (E1, E2, ...) that was verified against the source code.
+Below are facts extracted from every analyzed file of a local project. Each relation and entrypoint has an evidence id (E1, E2, ...) that was verified against the source code. ${subject}
 
 Facts format (JSON):
 - files: every analyzed file path
@@ -80,6 +89,7 @@ Rules:
 - Do not run tools or commands. Use only the facts below.
 - Use only evidence ids that appear in the facts. Never invent ids.
 - Every component id used in dependencies and flow steps must be defined in components.
+- ${languageRule}
 ${continuity}
 Facts:
 ${factsJson}`;

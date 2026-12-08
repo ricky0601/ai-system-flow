@@ -22,6 +22,7 @@ npx flowvellum start         # analyzes the project and opens http://127.0.0.1:4
 | Option | Default | Meaning |
 |---|---|---|
 | `agent` | `"codex"` | Agent used for analysis. Only Codex CLI is supported. |
+| `language` | `"en"` | Language of the web view and of the agent's descriptions: `"en"` or `"ko"` (`"KR"`, `"ko-KR"`, `"US"` are accepted too). Changing it re-runs only the final synthesis step; code, paths, and ids stay as written. |
 | `include` | `["."]` | Folders or files to read, relative to the project folder. |
 | `exclude` | dependencies, build output, lockfiles, tests, `docs`, licenses, changelogs, SVGs | Names or globs without `/` (`dist`, `*.test.*`) match a file or folder at any depth. Entries with `/` (`docs/generated`) match that path from the project root. |
 | `limits.maxFileBytes` | `100000` | Files larger than this are skipped. |

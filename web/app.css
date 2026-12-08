@@ -58,6 +58,15 @@
 
 * { box-sizing: border-box; }
 
+/* Korean: a family drawn for Hangul, looser leading, and heavier headings
+   because dense strokes make a 500 weight read like body text. */
+:lang(ko) {
+  --font: "Pretendard", "Pretendard Variable", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", ui-sans-serif, system-ui, sans-serif;
+}
+:lang(ko) body { line-height: 1.6; }
+:lang(ko) :is(.flow-title, .page-head h1, .empty h1, .drawer-title) { font-weight: 600; text-wrap: balance; }
+:lang(ko) :is(.route-component, .flow-link-title, .panel-title, .gaps-title, .brand, .project-name) { font-weight: 600; }
+
 html, body { height: 100%; }
 
 body {

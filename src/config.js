@@ -4,6 +4,16 @@ import path from 'node:path';
 export const CONFIG_FILE = 'flowvellum.config.json';
 export const OUTPUT_DIR = '.flowvellum';
 export const SUPPORTED_AGENTS = Object.freeze(['codex']);
+export const SUPPORTED_LANGUAGES = Object.freeze(['en', 'ko']);
+// Region or upper-case forms people commonly write, mapped to a language code.
+const LANGUAGE_ALIASES = { kr: 'ko', 'ko-kr': 'ko', us: 'en', 'en-us': 'en', 'en-gb': 'en', gb: 'en' };
+
+export function normalizeLanguage(value) {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().toLowerCase().replace('_', '-');
+  const code = LANGUAGE_ALIASES[key] ?? key;
+  return SUPPORTED_LANGUAGES.includes(code) ? code : null;
+}
 
 export class ConfigError extends Error {
   constructor(message) {
@@ -15,6 +25,7 @@ export class ConfigError extends Error {
 export function defaultConfig() {
   return {
     agent: 'codex',
+    language: 'en',
     include: ['.'],
     exclude: [
       // Dependencies, lockfiles, build output, and caches
@@ -85,6 +96,9 @@ export function validateConfig(data) {
   const agent = data.agent ?? defaults.agent;
   if (!SUPPORTED_AGENTS.includes(agent)) errors.push(`"agent" must be one of: ${SUPPORTED_AGENTS.join(', ')}.`);
 
+  const language = normalizeLanguage(data.language ?? defaults.language);
+  if (!language) errors.push(`"language" must be one of: ${SUPPORTED_LANGUAGES.join(', ')}.`);
+
   const include = data.include ?? defaults.include;
   if (!isStringArray(include) || include.length === 0) {
     errors.push('"include" must be a non-empty array of relative folder or file paths.');
@@ -128,6 +142,7 @@ export function validateConfig(data) {
 
   return {
     agent,
+    language,
     include: [...new Set(include.map(normalizeRelativePath))],
     exclude: exclude.map(normalizeRelativePath),
     limits,

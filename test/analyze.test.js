@@ -149,6 +149,26 @@ test('passes the previous map as hints without breaking the synthesis cache', as
   assert.deepEqual(JSON.parse(hints).flows, [['create-order', 'Create order']]);
 });
 
+test('switching language re-runs only the synthesis, in the new language', async () => {
+  const store = new Map();
+  const cache = { get: async (key) => store.get(key), set: async (key, value) => { store.set(key, value); } };
+  const english = [];
+  const a = await analyzeProject({ scan, runAgent: fakeAgent(english), cache, projectName: 'shop' });
+  const korean = [];
+  const b = await analyzeProject({ scan, runAgent: fakeAgent(korean), cache, previous: a, language: 'ko', projectName: 'shop' });
+
+  assert.equal(english[0].prompt.includes('Korean'), false);
+  assert.match(english[1].prompt, /in English\./);
+  assert.deepEqual(korean.map((call) => call.schema), [SYNTHESIS_SCHEMA]);
+  assert.match(korean[0].prompt, /in Korean, even though the facts are in English/);
+  assert.match(korean[0].prompt, /folder is named "shop"\. Flowvellum is only the tool/);
+  const hints = JSON.parse(korean[0].prompt.match(/Previous analysis[^\n]*\n(.*)\n/)[1]);
+  assert.deepEqual(hints.components[0], ['api:routes', 'api'], 'names from another language are not passed on');
+  assert.deepEqual(hints.flows, [['create-order']]);
+  assert.equal(b.language, 'ko');
+  assert.match(b.warnings[0], /버렸습니다/);
+});
+
 test('fails clearly when nothing readable was found', async () => {
   await assert.rejects(analyzeProject({ scan: { ...scan, files: [] }, runAgent: async () => ({}) }), /No readable text files/);
 });

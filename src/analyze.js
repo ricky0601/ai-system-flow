@@ -59,6 +59,7 @@ export async function analyzeProject({
   projectName,
   cache = null,
   previous = null,
+  language = 'en',
   onProgress = () => {},
   batchChars = 150_000,
   concurrency = 4,
@@ -89,8 +90,8 @@ export async function analyzeProject({
   // The cache key ignores the continuity hints: unchanged facts reuse the
   // previous synthesis instead of re-running it only because the hints moved.
   const synthesis = await callAgent({
-    prompt: synthesisPrompt(factsJson, { target, previous: continuityHints(previous) }),
-    keySource: synthesisPrompt(factsJson, { target }),
+    prompt: synthesisPrompt(factsJson, { target, language, projectName, previous: continuityHints(previous, language) }),
+    keySource: synthesisPrompt(factsJson, { target, language, projectName }),
     schema: SYNTHESIS_SCHEMA,
     runAgent,
     cache,
@@ -113,16 +114,34 @@ export async function analyzeProject({
     })),
     synthesis: { chars: factsJson.length, reused: synthesis.reused, durationMs: synthesis.durationMs, usage: synthesis.usage },
   };
-  return finalizeAnalysis({ synthesis: synthesis.output, facts, scan, projectName, batchCount: batches.length, generatedAt: now().toISOString(), metrics });
+  return finalizeAnalysis({ synthesis: synthesis.output, facts, scan, projectName, language, batchCount: batches.length, generatedAt: now().toISOString(), metrics });
 }
 
-function continuityHints(previous) {
+// Names from a run in another language would pull the new run back to that
+// language, so only the ids carry over then.
+function continuityHints(previous, language) {
   if (previous?.version !== ANALYSIS_VERSION || !Array.isArray(previous.components) || previous.components.length === 0) return null;
+  const sameLanguage = (previous.language ?? 'en') === language;
   return {
-    components: previous.components.map((c) => [c.id, c.kind, c.name]),
-    flows: list(previous.flows).map((f) => [f.id, f.title]),
+    components: previous.components.map((c) => (sameLanguage ? [c.id, c.kind, c.name] : [c.id, c.kind])),
+    flows: list(previous.flows).map((f) => (sameLanguage ? [f.id, f.title] : [f.id])),
   };
 }
+
+const WARNINGS = {
+  en: {
+    discarded: (n) => `${n} extracted fact(s) were discarded because the cited source line did not match.`,
+    droppedDependencies: (n) => `${n} connection(s) referenced undefined components and were removed.`,
+    unknownEvidence: (n) => `${n} evidence reference(s) did not match any verified fact and were removed.`,
+    unknownComponents: (n) => `${n} workflow step(s) reference an undefined component.`,
+  },
+  ko: {
+    discarded: (n) => `인용한 코드 줄이 실제와 맞지 않아 추출된 사실 ${n}건을 버렸습니다.`,
+    droppedDependencies: (n) => `정의되지 않은 구성 요소를 가리키는 연결 ${n}건을 제거했습니다.`,
+    unknownEvidence: (n) => `확인된 사실과 맞지 않는 근거 참조 ${n}건을 제거했습니다.`,
+    unknownComponents: (n) => `워크플로우 단계 ${n}개가 정의되지 않은 구성 요소를 가리킵니다.`,
+  },
+};
 
 function collectFacts(batches, extractions, fileIndex) {
   const evidence = new Map();
@@ -180,7 +199,8 @@ function compactFacts(files, facts) {
   });
 }
 
-function finalizeAnalysis({ synthesis, facts, scan, projectName, batchCount, generatedAt, metrics }) {
+function finalizeAnalysis({ synthesis, facts, scan, projectName, language, batchCount, generatedAt, metrics }) {
+  const say = WARNINGS[language] ?? WARNINGS.en;
   const knownFiles = new Set(scan.files.map((file) => file.path));
   const warnings = [];
   const usedEvidence = new Set();
@@ -254,14 +274,15 @@ function finalizeAnalysis({ synthesis, facts, scan, projectName, batchCount, gen
     });
   });
 
-  if (facts.discarded) warnings.push(`${facts.discarded} extracted fact(s) were discarded because the cited source line did not match.`);
-  if (droppedDependencies) warnings.push(`${droppedDependencies} connection(s) referenced undefined components and were removed.`);
-  if (unknownEvidence) warnings.push(`${unknownEvidence} evidence reference(s) did not match any verified fact and were removed.`);
-  if (unknownComponents) warnings.push(`${unknownComponents} workflow step(s) reference an undefined component.`);
+  if (facts.discarded) warnings.push(say.discarded(facts.discarded));
+  if (droppedDependencies) warnings.push(say.droppedDependencies(droppedDependencies));
+  if (unknownEvidence) warnings.push(say.unknownEvidence(unknownEvidence));
+  if (unknownComponents) warnings.push(say.unknownComponents(unknownComponents));
 
   return {
     version: ANALYSIS_VERSION,
     generatedAt,
+    language,
     project: { name: projectName },
     agent: { type: 'codex' },
     overview: text(synthesis?.overview),

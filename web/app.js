@@ -2,6 +2,8 @@
 // data is only ever inserted with textContent or attributes, never as HTML.
 // innerHTML is used solely for the constant icon paths below.
 
+import { createTranslator } from './i18n.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const ICONS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -15,11 +17,11 @@ const ICONS = {
 };
 
 const LANES = [
-  { label: 'Entry', kinds: ['entrypoint'] },
-  { label: 'Interface', kinds: ['ui', 'api'] },
-  { label: 'Logic', kinds: ['service', 'module', 'worker', 'job'] },
-  { label: 'Data', kinds: ['datastore', 'queue', 'config'] },
-  { label: 'External and platform', kinds: ['external', 'infrastructure'] },
+  { kinds: ['entrypoint'] },
+  { kinds: ['ui', 'api'] },
+  { kinds: ['service', 'module', 'worker', 'job'] },
+  { kinds: ['datastore', 'queue', 'config'] },
+  { kinds: ['external', 'infrastructure'] },
 ];
 const NODE_W = 216;
 const NODE_H = 60;
@@ -46,6 +48,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+let t = createTranslator('en');
 
 // ---------- DOM helpers ----------
 
@@ -83,8 +86,8 @@ function icon(name, size = 16) {
   return node;
 }
 
-const plural = (count, word, many = `${word}s`) => `${count.toLocaleString('en-US')} ${count === 1 ? word : many}`;
-const componentName = (id) => (id ? state.components.get(id)?.name ?? id : 'Unknown component');
+const num = (n) => n.toLocaleString(t.locale);
+const componentName = (id) => (id ? state.components.get(id)?.name ?? id : t('unknownComponent'));
 
 function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -95,7 +98,7 @@ function formatBytes(bytes) {
 function formatDate(iso) {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+  return date.toLocaleString(t.locale, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 function citationMark(id, { onClick, open = false } = {}) {
@@ -107,12 +110,12 @@ function citationMark(id, { onClick, open = false } = {}) {
 }
 
 function inferredMark() {
-  return el('span', { class: 'inferred-mark' }, 'Inferred');
+  return el('span', { class: 'inferred-mark' }, t('inferred'));
 }
 
 function codeBlock(id) {
   const evidence = state.data.evidence[id];
-  if (!evidence) return el('p', { class: 'muted' }, `Evidence ${id} is missing from this analysis`);
+  if (!evidence) return el('p', { class: 'muted' }, t('missingEvidence', id));
   const lines = evidence.snippet.lines.map((line, index) => {
     const number = evidence.snippet.start + index;
     return el('div', { class: number === evidence.line ? 'code-line is-cited' : 'code-line' },
@@ -156,7 +159,7 @@ function connectionRow(dep, direction) {
   const other = direction === 'out' ? dep.to : dep.from;
   return el('li', {}, el('button', { type: 'button', class: 'row-button', onclick: () => selectDependency(dep) },
     el('span', { class: 'row-main' }, el('span', { class: 'row-arrow', 'aria-hidden': 'true' }, direction === 'out' ? '→' : '←'), componentName(other)),
-    el('span', { class: 'row-meta' }, dep.status === 'inferred' ? 'inferred' : dep.kind.replace('_', ' '))));
+    el('span', { class: 'row-meta' }, dep.status === 'inferred' ? t('inferred') : t.relation(dep.kind))));
 }
 
 function showComponentDetails(component) {
@@ -164,27 +167,27 @@ function showComponentDetails(component) {
   const outgoing = deps.filter((dep) => dep.from === component.id);
   const incoming = deps.filter((dep) => dep.to === component.id);
   openDrawer({
-    eyebrow: component.kind,
+    eyebrow: t.kind(component.kind),
     title: component.name,
     body: [
       component.description && el('p', { class: 'drawer-lead' }, component.description),
       el('p', { class: 'mono-meta' }, component.id),
-      section(`Calls and uses · ${outgoing.length}`, outgoing.length ? el('ul', { class: 'rows' }, outgoing.map((dep) => connectionRow(dep, 'out'))) : el('p', { class: 'muted' }, 'No outgoing connections')),
-      section(`Used by · ${incoming.length}`, incoming.length ? el('ul', { class: 'rows' }, incoming.map((dep) => connectionRow(dep, 'in'))) : el('p', { class: 'muted' }, 'No incoming connections')),
-      section(`Files · ${component.files.length}`, component.files.length ? el('ul', { class: 'file-list' }, component.files.map((file) => el('li', {}, file))) : el('p', { class: 'muted' }, 'No files listed')),
+      section(t('callsAndUses', outgoing.length), outgoing.length ? el('ul', { class: 'rows' }, outgoing.map((dep) => connectionRow(dep, 'out'))) : el('p', { class: 'muted' }, t('noOutgoing'))),
+      section(t('usedBy', incoming.length), incoming.length ? el('ul', { class: 'rows' }, incoming.map((dep) => connectionRow(dep, 'in'))) : el('p', { class: 'muted' }, t('noIncoming'))),
+      section(t('filesSection', component.files.length), component.files.length ? el('ul', { class: 'file-list' }, component.files.map((file) => el('li', {}, file))) : el('p', { class: 'muted' }, t('noFiles'))),
     ],
   });
 }
 
 function showDependencyDetails(dep) {
   openDrawer({
-    eyebrow: dep.kind.replace('_', ' '),
+    eyebrow: t.relation(dep.kind),
     title: `${componentName(dep.from)} → ${componentName(dep.to)}`,
     body: [
       dep.label && el('p', { class: 'drawer-lead' }, dep.label),
       dep.status === 'inferred'
-        ? el('p', { class: 'note' }, inferredMark(), ' The agent found no line of code that shows this connection directly')
-        : section(`Evidence · ${dep.evidence.length}`, dep.evidence.map(codeBlock)),
+        ? el('p', { class: 'note' }, inferredMark(), t('inferredNote'))
+        : section(t('evidenceSection', dep.evidence.length), dep.evidence.map(codeBlock)),
       el('div', { class: 'drawer-actions' },
         el('button', { type: 'button', class: 'button', onclick: () => selectComponent(dep.from) }, componentName(dep.from)),
         el('button', { type: 'button', class: 'button', onclick: () => selectComponent(dep.to) }, componentName(dep.to))),
@@ -232,7 +235,7 @@ function computeLayout(components, dependencies) {
     const index = LANES.findIndex((lane) => lane.kinds.includes(kind));
     return index === -1 ? 2 : index;
   };
-  const lanes = LANES.map((lane) => ({ ...lane, nodes: [] }));
+  const lanes = LANES.map((lane, index) => ({ ...lane, label: t.lane(index), nodes: [] }));
   for (const component of components) lanes[laneIndex(component.kind)].nodes.push(component.id);
   const used = lanes.filter((lane) => lane.nodes.length > 0);
   const column = new Map();
@@ -298,7 +301,7 @@ function edgePath(a, b, selfLoop) {
 function buildGraph() {
   const { components, dependencies } = state.data;
   const layout = computeLayout(components, dependencies);
-  const root = svg('svg', { class: 'graph', role: 'group', 'aria-label': 'Architecture map' });
+  const root = svg('svg', { class: 'graph', role: 'group', 'aria-label': t('mapLabel') });
   const defs = svg('defs');
   for (const name of ['arrow', 'arrow-on', 'arrow-inferred']) {
     const marker = svg('marker', { id: name, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse' });
@@ -338,7 +341,7 @@ function buildGraph() {
   const nodeLayer = svg('g', { class: 'nodes' });
   for (const component of components) {
     const p = layout.position.get(component.id);
-    const group = svg('g', { class: `node kind-${component.kind}`, transform: `translate(${p.x},${p.y})`, tabindex: 0, role: 'button', 'aria-label': `${component.name}, ${component.kind}` });
+    const group = svg('g', { class: `node kind-${component.kind}`, transform: `translate(${p.x},${p.y})`, tabindex: 0, role: 'button', 'aria-label': `${component.name}, ${t.kind(component.kind)}` });
     const title = svg('title');
     title.textContent = component.description ? `${component.name}\n${component.description}` : component.name;
     const lines = wrapLabel(component.name, NODE_W - 28, nameFont);
@@ -349,7 +352,7 @@ function buildGraph() {
       name.append(span);
     });
     const meta = svg('text', { class: 'node-meta', x: 14, y: lines.length > 1 ? 52 : 44 });
-    meta.textContent = `${component.kind} · ${plural(component.files.length, 'file')}`;
+    meta.textContent = `${t.kind(component.kind)} · ${t('files', component.files.length)}`;
     group.append(title, svg('rect', { class: 'node-box', width: NODE_W, height: NODE_H, rx: 10 }), name, meta);
     group.dataset.id = component.id;
     nodeLayer.append(group);
@@ -443,7 +446,7 @@ function applyHighlight() {
     element.classList.toggle('is-selected', state.selection?.type === 'dependency' && state.selection.index === index);
   });
   const count = $('search-count');
-  if (count) count.textContent = state.search ? plural(nodes.size, 'match', 'matches') : '';
+  if (count) count.textContent = state.search ? t('matches', nodes.size) : '';
 }
 
 function selectComponent(id) {
@@ -621,28 +624,28 @@ function attachPanZoom(canvas) {
 
 function renderMap() {
   const { overview, components, dependencies, warnings, flows } = state.data;
-  if (!components.length) return el('section', { class: 'empty' }, el('h1', {}, 'No components found'), el('p', {}, 'The agent did not identify any architecture components in the analyzed files'));
+  if (!components.length) return el('section', { class: 'empty' }, el('h1', {}, t('noComponentsTitle')), el('p', {}, t('noComponentsBody')));
   if (!state.graph) buildGraph();
 
   const inferred = dependencies.filter((dep) => dep.status === 'inferred').length;
-  const summaryText = el('p', { class: 'summary-text is-clamped', id: 'summary-text' }, overview || 'No overview was produced');
+  const summaryText = el('p', { class: 'summary-text is-clamped', id: 'summary-text' }, overview || t('noOverview'));
   const toggle = el('button', { type: 'button', class: 'text-button', hidden: true, onclick: () => {
     const clamped = summaryText.classList.toggle('is-clamped');
-    toggle.textContent = clamped ? 'More' : 'Less';
-  } }, 'More');
+    toggle.textContent = clamped ? t('more') : t('less');
+  } }, t('more'));
 
   const summary = el('div', { class: 'map-summary' },
     el('div', { class: 'summary-copy' }, summaryText,
       el('div', { class: 'summary-links' }, toggle,
-        warnings.length > 0 && el('a', { class: 'summary-warning', href: '#coverage' }, plural(warnings.length, 'analysis warning')))),
+        warnings.length > 0 && el('a', { class: 'summary-warning', href: '#coverage' }, t('warnings', warnings.length)))),
     el('dl', { class: 'summary-stats' },
-      el('div', {}, el('dt', {}, 'Components'), el('dd', {}, String(components.length))),
-      el('div', {}, el('dt', {}, 'Connections'), el('dd', {}, String(dependencies.length))),
-      el('div', {}, el('dt', {}, 'Inferred'), el('dd', { class: inferred ? 'is-inferred' : '' }, String(inferred))),
-      el('div', {}, el('dt', {}, 'Workflows'), el('dd', {}, el('a', { href: '#workflows' }, String(flows.length))))));
+      el('div', {}, el('dt', {}, t('statComponents')), el('dd', {}, String(components.length))),
+      el('div', {}, el('dt', {}, t('statConnections')), el('dd', {}, String(dependencies.length))),
+      el('div', {}, el('dt', {}, t('statInferred')), el('dd', { class: inferred ? 'is-inferred' : '' }, String(inferred))),
+      el('div', {}, el('dt', {}, t('statWorkflows')), el('dd', {}, el('a', { href: '#workflows' }, String(flows.length))))));
 
   const searchInput = el('input', {
-    type: 'search', name: 'component-search', class: 'search-input', placeholder: 'Find a component', value: state.search, 'aria-label': 'Find a component',
+    type: 'search', name: 'component-search', class: 'search-input', placeholder: t('findComponent'), value: state.search, 'aria-label': t('findComponent'),
     oninput: (event) => {
       state.search = event.target.value.trim();
       if (state.search) {
@@ -669,18 +672,18 @@ function renderMap() {
     },
   });
 
-  const canvas = el('div', { class: 'map-canvas', tabindex: 0, 'aria-label': 'Architecture map. Drag to pan, hold Ctrl or Command and scroll to zoom, press 0 to fit' },
+  const canvas = el('div', { class: 'map-canvas', tabindex: 0, 'aria-label': t('canvasLabel') },
     state.graph.root,
     el('div', { class: 'map-overlay map-search' }, icon('search'), searchInput, el('span', { class: 'search-count', id: 'search-count' })),
     el('div', { class: 'map-overlay map-banner', id: 'map-banner' }),
     el('div', { class: 'map-overlay map-legend' },
-      el('span', {}, el('i', { class: 'legend-line' }), 'Cited in code'),
-      el('span', {}, el('i', { class: 'legend-line is-inferred' }), 'Inferred')),
+      el('span', {}, el('i', { class: 'legend-line' }), t('citedInCode')),
+      el('span', {}, el('i', { class: 'legend-line is-inferred' }), t('inferredByAgent'))),
     el('div', { class: 'map-overlay map-zoom' },
-      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Zoom out', onclick: () => zoomCenter(1 / 1.2) }, icon('minus')),
+      el('button', { type: 'button', class: 'icon-button', 'aria-label': t('zoomOut'), onclick: () => zoomCenter(1 / 1.2) }, icon('minus')),
       el('span', { class: 'zoom-level', id: 'zoom-level' }, '100%'),
-      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Zoom in', onclick: () => zoomCenter(1.2) }, icon('plus')),
-      el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Fit map to screen', title: 'Fit (0)', onclick: () => { state.viewTouched = false; fitAll(); } }, icon('fit'))));
+      el('button', { type: 'button', class: 'icon-button', 'aria-label': t('zoomIn'), onclick: () => zoomCenter(1.2) }, icon('plus')),
+      el('button', { type: 'button', class: 'icon-button', 'aria-label': t('fit'), title: t('fitTitle'), onclick: () => { state.viewTouched = false; fitAll(); } }, icon('fit'))));
 
   attachPanZoom(canvas);
   requestAnimationFrame(() => {
@@ -706,9 +709,9 @@ function renderFocusBanner() {
   banner.hidden = !flow;
   if (!flow) return banner.replaceChildren();
   banner.replaceChildren(
-    el('span', { class: 'banner-label' }, 'Workflow'),
+    el('span', { class: 'banner-label' }, t('bannerWorkflow')),
     el('a', { href: `#workflows/${encodeURIComponent(flow.id)}` }, flow.title),
-    el('button', { type: 'button', class: 'icon-button', 'aria-label': 'Stop highlighting this workflow', onclick: () => {
+    el('button', { type: 'button', class: 'icon-button', 'aria-label': t('stopHighlight'), onclick: () => {
       state.flowFocus = null;
       renderFocusBanner();
       applyHighlight();
@@ -717,17 +720,17 @@ function renderFocusBanner() {
 
 function flowStats(flow) {
   const inferred = flow.steps.filter((step) => step.status !== 'verified').length;
-  return inferred ? `${plural(flow.steps.length, 'step')} · ${inferred} inferred` : `${plural(flow.steps.length, 'step')} · all cited`;
+  return t('flowStats', flow.steps.length, inferred);
 }
 
 function renderWorkflows() {
   const { flows } = state.data;
-  if (!flows.length) return el('section', { class: 'empty' }, el('h1', {}, 'No workflows found'), el('p', {}, 'The agent did not identify a workflow that starts from a concrete entrypoint'));
+  if (!flows.length) return el('section', { class: 'empty' }, el('h1', {}, t('noWorkflowsTitle')), el('p', {}, t('noWorkflowsBody')));
   const flow = flows.find((f) => f.id === state.flowId) ?? flows[0];
   const index = flows.indexOf(flow);
 
-  const list = el('nav', { class: 'flow-index', 'aria-label': 'Workflows' },
-    el('h2', { class: 'section-label' }, `Workflows · ${flows.length}`),
+  const list = el('nav', { class: 'flow-index', 'aria-label': t.tab('workflows') },
+    el('h2', { class: 'section-label' }, t('workflowsCount', flows.length)),
     el('ol', {}, flows.map((f, i) => el('li', {},
       el('a', { href: `#workflows/${encodeURIComponent(f.id)}`, class: f.id === flow.id ? 'flow-link is-active' : 'flow-link', 'aria-current': f.id === flow.id ? 'page' : null },
         el('span', { class: 'flow-link-num' }, String(i + 1).padStart(2, '0')),
@@ -750,8 +753,8 @@ function renderWorkflows() {
         el('div', { class: 'route-head' },
           component
             ? el('button', { type: 'button', class: 'route-component', onclick: () => selectComponent(component.id) }, component.name)
-            : el('span', { class: 'route-component is-unknown' }, 'Unknown component'),
-          component && el('span', { class: 'route-kind' }, component.kind)),
+            : el('span', { class: 'route-component is-unknown' }, t('unknownComponent')),
+          component && el('span', { class: 'route-kind' }, t.kind(component.kind))),
         el('p', { class: 'route-action' }, step.action),
         el('div', { class: 'route-cites' },
           step.status === 'verified'
@@ -766,9 +769,9 @@ function renderWorkflows() {
 
   const detail = el('article', { class: 'flow-detail' },
     el('header', { class: 'flow-head' },
-      el('p', { class: 'flow-eyebrow' }, `Workflow ${index + 1} of ${flows.length}`),
+      el('p', { class: 'flow-eyebrow' }, t('workflowOf', index + 1, flows.length)),
       el('h1', { class: 'flow-title' }, flow.title),
-      flow.trigger && el('p', { class: 'flow-trigger' }, el('span', { class: 'muted' }, 'Starts from'), el('code', {}, flow.trigger)),
+      flow.trigger && el('p', { class: 'flow-trigger' }, el('span', { class: 'muted' }, t('startsFrom')), el('code', {}, flow.trigger)),
       flow.summary && el('p', { class: 'flow-summary' }, flow.summary),
       el('div', { class: 'flow-actions' },
         el('button', { type: 'button', class: 'button', onclick: () => {
@@ -776,12 +779,12 @@ function renderWorkflows() {
           state.selection = null;
           state.search = '';
           location.hash = '#map';
-        } }, icon('map'), 'Show on map'),
+        } }, icon('map'), t('showOnMap')),
         el('span', { class: 'muted' }, flowStats(flow)))),
     steps,
     flow.gaps.length > 0 && el('aside', { class: 'gaps' },
-      el('h2', { class: 'gaps-title' }, 'Outside this folder'),
-      el('p', { class: 'muted' }, 'Parts of this workflow that the analyzed files cannot confirm'),
+      el('h2', { class: 'gaps-title' }, t('outsideTitle')),
+      el('p', { class: 'muted' }, t('outsideBody')),
       el('ul', {}, flow.gaps.map((gap) => el('li', {}, gap)))));
 
   return el('section', { class: 'flows-view' }, list, detail);
@@ -791,7 +794,7 @@ function folderGroups(files) {
   const groups = new Map();
   for (const file of files) {
     const dirs = file.path.split('/').slice(0, -1);
-    const key = dirs.slice(0, 3).join('/') || 'Project root';
+    const key = dirs.slice(0, 3).join('/') || t('projectRoot');
     const group = groups.get(key) ?? { key, bytes: 0, files: 0 };
     group.bytes += file.bytes;
     group.files += 1;
@@ -802,21 +805,21 @@ function folderGroups(files) {
 
 function formatDuration(ms) {
   const seconds = Math.round(ms / 1000);
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`;
+  return t('duration', Math.floor(seconds / 60), seconds % 60);
 }
 
 function runPanel(metrics) {
   if (!metrics) return null;
-  const tokens = (n) => n.toLocaleString('en-US');
+  const tokens = num;
   const row = (label, value) => el('li', {}, el('span', {}, label), el('span', { class: 'num' }, value));
   return el('section', { class: 'panel' },
-    el('h2', { class: 'panel-title' }, 'Last run'),
+    el('h2', { class: 'panel-title' }, t('lastRun')),
     el('ul', { class: 'reason-list' },
-      row('Duration', formatDuration(metrics.durationMs)),
-      row('Agent calls', `${metrics.agentCalls} new · ${metrics.reusedCalls} reused`),
-      row('Input tokens', tokens(metrics.usage.inputTokens)),
-      row('Cached input', tokens(metrics.usage.cachedInputTokens)),
-      row('Output tokens', tokens(metrics.usage.outputTokens))));
+      row(t('runDuration'), formatDuration(metrics.durationMs)),
+      row(t('agentCalls'), t('agentCallsValue', metrics.agentCalls, metrics.reusedCalls)),
+      row(t('inputTokens'), tokens(metrics.usage.inputTokens)),
+      row(t('cachedInput'), tokens(metrics.usage.cachedInputTokens)),
+      row(t('outputTokens'), tokens(metrics.usage.outputTokens))));
 }
 
 function renderCoverage() {
@@ -838,39 +841,39 @@ function renderCoverage() {
 
   return el('section', { class: 'coverage-view' },
     el('header', { class: 'page-head' },
-      el('h1', {}, 'Coverage'),
-      el('p', { class: 'muted' }, 'What the agent read from this folder, and what it left out')),
+      el('h1', {}, t('coverageTitle')),
+      el('p', { class: 'muted' }, t('coverageBody'))),
     el('div', { class: 'stats' },
-      stat('Files analyzed', coverage.totals.files.toLocaleString('en-US'), formatBytes(coverage.totals.bytes)),
-      stat('Paths skipped', coverage.totals.skipped.toLocaleString('en-US'), plural(reasons.size, 'reason')),
-      stat('Cited facts', cited.toLocaleString('en-US'), `from ${plural(coverage.batches, 'agent batch', 'agent batches')}`),
-      stat('Secrets redacted', coverage.redactions.toLocaleString('en-US'), coverage.redactions ? 'replaced before sending' : 'none found')),
+      stat(t('filesAnalyzed'), num(coverage.totals.files), formatBytes(coverage.totals.bytes)),
+      stat(t('pathsSkipped'), num(coverage.totals.skipped), t('reasons', reasons.size)),
+      stat(t('citedFacts'), num(cited), t('fromBatches', coverage.batches)),
+      stat(t('secretsRedacted'), num(coverage.redactions), coverage.redactions ? t('replacedBeforeSending') : t('noneFound'))),
     el('div', { class: 'coverage-grid' },
       el('section', { class: 'panel' },
-        el('h2', { class: 'panel-title' }, 'Where the text came from'),
+        el('h2', { class: 'panel-title' }, t('whereFrom')),
         el('ol', { class: 'bars' }, top.map((group) => el('li', { class: 'bar-row' },
           el('span', { class: 'bar-label' }, group.key),
           el('span', { class: 'bar-track', 'aria-hidden': 'true' }, el('span', { class: 'bar-fill', style: `width:${Math.max(2, (group.bytes / max) * 100).toFixed(1)}%` })),
           el('span', { class: 'bar-value' }, formatBytes(group.bytes)),
-          el('span', { class: 'bar-count' }, plural(group.files, 'file'))))),
-        rest.length > 0 && el('p', { class: 'muted bars-more' }, `${plural(rest.length, 'more folder')} · ${formatBytes(rest.reduce((sum, group) => sum + group.bytes, 0))}`)),
+          el('span', { class: 'bar-count' }, t('files', group.files))))),
+        rest.length > 0 && el('p', { class: 'muted bars-more' }, t('moreFolders', rest.length, formatBytes(rest.reduce((sum, group) => sum + group.bytes, 0))))),
       el('div', { class: 'coverage-side' },
         runPanel(metrics),
         el('section', { class: 'panel' },
-          el('h2', { class: 'panel-title' }, 'Skipped'),
+          el('h2', { class: 'panel-title' }, t('skippedTitle')),
           reasons.size
-            ? el('ul', { class: 'reason-list' }, [...reasons].sort((a, b) => b[1] - a[1]).map(([reason, count]) => el('li', {}, el('span', {}, reason), el('span', { class: 'num' }, String(count)))))
-            : el('p', { class: 'muted' }, 'Nothing was skipped')),
+            ? el('ul', { class: 'reason-list' }, [...reasons].sort((a, b) => b[1] - a[1]).map(([reason, count]) => el('li', {}, el('span', {}, t.reason(reason)), el('span', { class: 'num' }, String(count)))))
+            : el('p', { class: 'muted' }, t('nothingSkipped'))),
         warnings.length > 0 && el('section', { class: 'panel' },
-          el('h2', { class: 'panel-title' }, plural(warnings.length, 'Analysis warning')),
+          el('h2', { class: 'panel-title' }, t('analysisWarnings', warnings.length)),
           el('ul', { class: 'warning-list' }, warnings.map((warning) => el('li', {}, warning)))))),
     el('section', { class: 'panel files-panel' },
       el('div', { class: 'files-toolbar' },
-        el('div', { class: 'segmented', role: 'group', 'aria-label': 'File list' },
-          el('button', { type: 'button', 'aria-pressed': String(showingAnalyzed), onclick: () => { state.fileList = 'analyzed'; render({ keepScroll: true }); } }, `Analyzed · ${coverage.files.length}`),
-          el('button', { type: 'button', 'aria-pressed': String(!showingAnalyzed), onclick: () => { state.fileList = 'skipped'; render({ keepScroll: true }); } }, `Skipped · ${coverage.skipped.length}`)),
+        el('div', { class: 'segmented', role: 'group', 'aria-label': t('fileList') },
+          el('button', { type: 'button', 'aria-pressed': String(showingAnalyzed), onclick: () => { state.fileList = 'analyzed'; render({ keepScroll: true }); } }, t('analyzedTab', coverage.files.length)),
+          el('button', { type: 'button', 'aria-pressed': String(!showingAnalyzed), onclick: () => { state.fileList = 'skipped'; render({ keepScroll: true }); } }, t('skippedTab', coverage.skipped.length))),
         el('label', { class: 'filter' }, icon('search'), el('input', {
-          type: 'search', name: 'path-filter', placeholder: 'Filter paths', value: state.fileFilter, 'aria-label': 'Filter paths', id: 'file-filter',
+          type: 'search', name: 'path-filter', placeholder: t('filterPaths'), value: state.fileFilter, 'aria-label': t('filterPaths'), id: 'file-filter',
           oninput: (event) => {
             state.fileFilter = event.target.value;
             render({ keepScroll: true, refocus: 'file-filter' });
@@ -879,36 +882,32 @@ function renderCoverage() {
       el('div', { class: 'table-wrap' },
         el('table', { class: 'table' },
           el('thead', {}, el('tr', {}, showingAnalyzed
-            ? [el('th', {}, 'Path'), el('th', { class: 'num' }, 'Lines'), el('th', { class: 'num' }, 'Size')]
-            : [el('th', {}, 'Path'), el('th', {}, 'Reason')])),
+            ? [el('th', {}, t('colPath')), el('th', { class: 'num' }, t('colLines')), el('th', { class: 'num' }, t('colSize'))]
+            : [el('th', {}, t('colPath')), el('th', {}, t('colReason'))])),
           el('tbody', {}, showingAnalyzed
-            ? analyzedRows.map((file) => el('tr', {}, el('td', { class: 'path' }, file.path), el('td', { class: 'num' }, file.lines.toLocaleString('en-US')), el('td', { class: 'num' }, formatBytes(file.bytes))))
-            : skippedRows.map((item) => el('tr', {}, el('td', { class: 'path' }, item.path), el('td', {}, item.reason)))))),
-      (showingAnalyzed ? analyzedRows : skippedRows).length === 0 && el('p', { class: 'muted table-empty' }, 'No paths match this filter')));
+            ? analyzedRows.map((file) => el('tr', {}, el('td', { class: 'path' }, file.path), el('td', { class: 'num' }, num(file.lines)), el('td', { class: 'num' }, formatBytes(file.bytes))))
+            : skippedRows.map((item) => el('tr', {}, el('td', { class: 'path' }, item.path), el('td', {}, t.reason(item.reason))))))),
+      (showingAnalyzed ? analyzedRows : skippedRows).length === 0 && el('p', { class: 'muted table-empty' }, t('noMatches'))));
 }
 
 // ---------- Shell ----------
 
-const TABS = [
-  ['map', 'Map'],
-  ['workflows', 'Workflows'],
-  ['coverage', 'Coverage'],
-];
+const TABS = ['map', 'workflows', 'coverage'];
 
 function parseHash() {
   const [tab, arg] = location.hash.slice(1).split('/');
-  state.tab = TABS.some(([id]) => id === tab) ? tab : 'map';
+  state.tab = TABS.includes(tab) ? tab : 'map';
   if (state.tab === 'workflows' && arg) state.flowId = decodeURIComponent(arg);
 }
 
 function render({ keepScroll = false, refocus = null } = {}) {
   const main = $('main');
   const scroll = main.scrollTop;
-  $('tabs').replaceChildren(...TABS.map(([id, label]) => el('a', {
+  $('tabs').replaceChildren(...TABS.map((id) => el('a', {
     href: `#${id}`,
     class: id === state.tab ? 'tab is-active' : 'tab',
     'aria-current': id === state.tab ? 'page' : null,
-  }, label, id === 'workflows' && el('span', { class: 'tab-count' }, String(state.data.flows.length)))));
+  }, t.tab(id), id === 'workflows' && el('span', { class: 'tab-count' }, String(state.data.flows.length)))));
 
   main.dataset.view = state.tab;
   const view = state.tab === 'map' ? renderMap() : state.tab === 'workflows' ? renderWorkflows() : renderCoverage();
@@ -927,15 +926,21 @@ async function main() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     state.data = await response.json();
   } catch (error) {
-    $('main').replaceChildren(el('section', { class: 'empty' }, el('h1', {}, 'Could not load the analysis'), el('p', {}, error.message)));
+    $('main').replaceChildren(el('section', { class: 'empty' }, el('h1', {}, t('loadFailed')), el('p', {}, error.message)));
     return;
   }
   const { project, generatedAt, coverage, components } = state.data;
+  const language = state.data.language === 'ko' ? 'ko' : 'en';
+  t = createTranslator(language);
+  document.documentElement.lang = language;
+  $('tabs').setAttribute('aria-label', t('views'));
+  $('drawer-close').setAttribute('aria-label', t('closeDetails'));
+  document.querySelector('.brand').setAttribute('aria-label', t('brandHome'));
   state.components = new Map(components.map((component) => [component.id, component]));
   document.title = `${project.name} · Flowvellum`;
   $('project').replaceChildren(
     el('span', { class: 'project-name' }, project.name),
-    el('span', { class: 'project-meta' }, `${plural(coverage.totals.files, 'file')} · ${formatDate(generatedAt)}`));
+    el('span', { class: 'project-meta' }, `${t('files', coverage.totals.files)} · ${formatDate(generatedAt)}`));
   $('drawer-close').append(icon('close', 18));
   $('drawer-close').addEventListener('click', () => closeDrawer());
   $('scrim').addEventListener('click', () => closeDrawer());
