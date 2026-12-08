@@ -34,12 +34,15 @@ export function formatDuration(ms) {
  * Results are cached as soon as they arrive, so a failed run resumes where it
  * stopped.
  */
-async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, keySource = prompt }) {
+async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, keySource = prompt, stop = null }) {
   const key = createHash('sha256').update(JSON.stringify({ agent, model, prompt: keySource, schema })).digest('hex');
   const cached = cache ? await cache.get(key) : undefined;
   if (cached !== undefined) return { output: cached, reused: true, durationMs: 0, usage: { ...EMPTY_USAGE } };
+  // Another call may have failed while the cache was read.
+  if (stop?.error) throw stop.error;
   const started = now().getTime();
-  const { output, usage } = await runAgent({ prompt, schema });
+  const onStop = stop ? (error) => { stop.error ??= error; } : undefined;
+  const { output, usage } = await runAgent({ prompt, schema, onStop });
   if (cache) await cache.set(key, output);
   return { output, reused: false, durationMs: now().getTime() - started, usage: addUsage(EMPTY_USAGE, usage) };
 }
@@ -49,7 +52,8 @@ async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, k
  * citations are checked against the source, then the agent synthesizes the
  * architecture and workflows from the verified facts only.
  *
- * runAgent({ prompt, schema }) resolves to { output, usage }.
+ * runAgent({ prompt, schema, onStop }) resolves to { output, usage }; it may
+ * call onStop(error) as soon as it knows it will fail, before it has cleaned up.
  * cache, when given, is { get(key), set(key, value) }.
  * previous is the last saved analysis; its names guide the synthesis so the
  * map stays stable between runs.
@@ -75,8 +79,9 @@ export async function analyzeProject({
 
   onProgress(`Extracting facts from ${batches.length} batch(es)...`);
   let completed = 0;
-  const calls = await mapLimit(batches, concurrency, async (batch) => {
-    const call = await callAgent({ prompt: extractionPrompt(batch), schema: EXTRACTION_SCHEMA, runAgent, cache, now, agent, model });
+  const stop = { error: null };
+  const calls = await mapLimit(batches, concurrency, stop, async (batch) => {
+    const call = await callAgent({ prompt: extractionPrompt(batch), schema: EXTRACTION_SCHEMA, runAgent, cache, now, agent, model, stop });
     completed += 1;
     onProgress(`  batch ${completed}/${batches.length} ${call.reused ? 'reused from cache' : `done in ${formatDuration(call.durationMs)}`}`);
     return call;
@@ -308,20 +313,19 @@ function finalizeAnalysis({ synthesis, facts, scan, projectName, language, agent
   };
 }
 
-async function mapLimit(items, limit, fn) {
+async function mapLimit(items, limit, stop, fn) {
   const results = new Array(items.length);
   let next = 0;
-  let failed = false;
   // After a failure no further item starts: a run stopped for a safety reason
   // must not send the remaining batches.
   const worker = async () => {
-    while (!failed && next < items.length) {
+    while (!stop.error && next < items.length) {
       const index = next;
       next += 1;
       try {
         results[index] = await fn(items[index], index);
       } catch (error) {
-        failed = true;
+        stop.error ??= error;
         throw error;
       }
     }

@@ -173,7 +173,7 @@ export async function loginClaude() {
 
 /** command overrides the resolved CLI, for tests. */
 export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = 'sonnet' } = {}) {
-  return async function runAgent({ prompt, schema }) {
+  return async function runAgent({ prompt, schema, onStop }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
     try {
       // Claude Code runs in an empty folder: the prompt is its only view of the project.
@@ -188,6 +188,7 @@ export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = '
         cwd: workDir,
         input: prompt,
         timeoutMs,
+        onStop,
         onLine(line) {
           let event;
           try {
