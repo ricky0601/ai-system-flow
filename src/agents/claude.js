@@ -124,12 +124,14 @@ export function usageFromClaudeResult(result) {
  * How to start Claude Code. On Windows, npm installs a claude.cmd shim whose
  * target is the native claude.exe inside the package, which is run directly;
  * the native installer puts claude.exe on PATH. Other .cmd wrappers are refused
- * (shell: null): cmd.exe cannot be trusted with the JSON arguments.
+ * (shell: null): cmd.exe cannot be trusted with the JSON arguments. Such a
+ * wrapper is reported only when no runnable binary comes later on PATH.
  */
 export function resolveClaudeCommand({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
   if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
   const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  let refused = null;
   for (const dir of dirs) {
     const exe = path.win32.join(dir, 'claude.exe');
     if (exists(exe)) return { command: exe, prefixArgs: [], shell: false };
@@ -137,10 +139,10 @@ export function resolveClaudeCommand({ platform = process.platform, env = proces
     if (exists(shim)) {
       const entry = path.win32.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
       if (exists(entry)) return { command: entry, prefixArgs: [], shell: false };
-      return { command: shim, prefixArgs: [], shell: null };
+      refused ??= { command: shim, prefixArgs: [], shell: null };
     }
   }
-  return null;
+  return refused;
 }
 
 /** method is 'subscription' for a Claude.ai login on Anthropic's own API, else 'other'. */
