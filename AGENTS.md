@@ -31,11 +31,14 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/evidence.js` | Verifies every cited `file:line` quote against the text that was sent. |
 | `src/analyze.js` | The pipeline: batches → extraction → verified facts → synthesis → final analysis, with cache and metrics. |
 | `src/cache.js` | Content-keyed file cache in `.ai-system-flow/cache`. |
-| `src/agents/codex.js` | Everything Codex-specific: arguments, login, process spawning, event inspection. |
+| `src/agents/index.js` | Agent registry: login, status, runner, and messages per supported agent id. |
+| `src/agents/process.js` | Shared agent process spawning: timeout, process-tree stop, Windows quoting. |
+| `src/agents/codex.js` | Everything Codex-specific: arguments, login, command resolution, event inspection. |
+| `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, login, command resolution, event inspection. |
 | `src/server.js` | Local HTTP server for `web/` and `/api/analysis`. |
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
-| `ci/` | Windows smoke test and the fake Codex it drives. Not published. |
+| `ci/` | Windows smoke test and the fake Codex and Claude Code CLIs it drives. Not published. |
 | `docs/troubleshooting/` | One file per CI or development problem, in a fixed format; see its `README.md`. Not published. |
 
 ## Invariants
@@ -47,11 +50,15 @@ Do not weaken these without an explicit decision recorded in the commit message.
 - **Secrets**: likely secret files are skipped and token formats redacted before anything is sent.
   New skip or redaction rules need a test in `test/scan.test.js`.
 - **Agent authentication** stays with the agent's official CLI. ai-system-flow never stores or
-  reads credentials. For Codex, ChatGPT login is required and API-key variables are stripped from
-  the environment so runs never bill an API key.
+  reads credentials. For Codex, ChatGPT login is required; for Claude Code, a Claude subscription
+  login. API-key and provider variables are stripped from the environment so runs never bill an
+  API key.
 - **Agent sandbox**: the agent runs in an empty temporary folder with a read-only sandbox and its
   tools disabled; the prompt is its only view of the project, sent on stdin. Any tool-call event
-  aborts the run (`ALLOWED_ITEM_TYPES` in `src/agents/codex.js`).
+  aborts the run (`ALLOWED_ITEM_TYPES` in `src/agents/codex.js`). Claude Code runs with `--safe-mode`
+  and no tools except the structured-output one; a session that starts with any other tool, MCP
+  server, plugin, hook, or an API key is aborted (`inspectClaudeEvent` in `src/agents/claude.js`).
+  Never use `--bare`: it ignores the subscription login.
 - **Evidence**: only facts whose quote exists at the cited line (±3 lines) reach synthesis. The UI
   labels connections "Cited in code" or "Inferred"; never present an inference as cited.
 - **Local server**: binds to `127.0.0.1` only, rejects foreign `Host` headers, and sends the CSP in
@@ -63,7 +70,7 @@ Do not weaken these without an explicit decision recorded in the commit message.
 
 ## Analysis pipeline
 
-- Cache keys are hashes of the prompt text and schema. Any wording change in `src/prompts.js`
+- Cache keys are hashes of the agent id, model, prompt text, and schema. Any wording change in `src/prompts.js`
   invalidates every user's cache and the next run re-analyzes everything; mention it in the commit.
 - Continuity hints from the previous analysis are excluded from cache keys on purpose.
 - Only the synthesis prompt depends on `language`; extraction stays language-neutral so a language

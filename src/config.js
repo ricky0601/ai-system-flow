@@ -1,9 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { AGENTS, DEFAULT_AGENT, SUPPORTED_AGENTS } from './agents/index.js';
 
+export { SUPPORTED_AGENTS };
 export const CONFIG_FILE = 'ai-system-flow.config.json';
 export const OUTPUT_DIR = '.ai-system-flow';
-export const SUPPORTED_AGENTS = Object.freeze(['codex']);
 export const SUPPORTED_LANGUAGES = Object.freeze(['en', 'ko']);
 // Region or upper-case forms people commonly write, mapped to a language code.
 const LANGUAGE_ALIASES = { kr: 'ko', 'ko-kr': 'ko', us: 'en', 'en-us': 'en', 'en-gb': 'en', gb: 'en' };
@@ -24,7 +25,8 @@ export class ConfigError extends Error {
 
 export function defaultConfig() {
   return {
-    agent: 'codex',
+    agent: DEFAULT_AGENT,
+    model: null,
     language: 'en',
     include: ['.'],
     exclude: [
@@ -96,6 +98,14 @@ export function validateConfig(data) {
   const agent = data.agent ?? defaults.agent;
   if (!SUPPORTED_AGENTS.includes(agent)) errors.push(`"agent" must be one of: ${SUPPORTED_AGENTS.join(', ')}.`);
 
+  // Starting with a letter or digit keeps a model name from being read as a CLI flag.
+  const model = data.model ?? defaults.model;
+  if (model !== null && (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/.test(model))) {
+    errors.push('"model" must be null or a model name such as "sonnet" or "opus".');
+  } else if (model !== null && AGENTS[agent] && !AGENTS[agent].defaultModel) {
+    errors.push(`"model" is not supported for ${AGENTS[agent].label} yet; leave it null.`);
+  }
+
   const language = normalizeLanguage(data.language ?? defaults.language);
   if (!language) errors.push(`"language" must be one of: ${SUPPORTED_LANGUAGES.join(', ')}.`);
 
@@ -142,6 +152,7 @@ export function validateConfig(data) {
 
   return {
     agent,
+    model,
     language,
     include: [...new Set(include.map(normalizeRelativePath))],
     exclude: exclude.map(normalizeRelativePath),

@@ -29,12 +29,13 @@ export function formatDuration(ms) {
 }
 
 /**
- * Calls the agent unless the same prompt and schema were answered before.
+ * Calls the agent unless the same agent and model answered the same prompt and
+ * schema before. Answers from different agents or models never share an entry.
  * Results are cached as soon as they arrive, so a failed run resumes where it
  * stopped.
  */
-async function callAgent({ prompt, schema, runAgent, cache, now, keySource = prompt }) {
-  const key = createHash('sha256').update(JSON.stringify({ prompt: keySource, schema })).digest('hex');
+async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, keySource = prompt }) {
+  const key = createHash('sha256').update(JSON.stringify({ agent, model, prompt: keySource, schema })).digest('hex');
   const cached = cache ? await cache.get(key) : undefined;
   if (cached !== undefined) return { output: cached, reused: true, durationMs: 0, usage: { ...EMPTY_USAGE } };
   const started = now().getTime();
@@ -60,6 +61,8 @@ export async function analyzeProject({
   cache = null,
   previous = null,
   language = 'en',
+  agent = 'codex',
+  model = undefined,
   onProgress = () => {},
   batchChars = 150_000,
   concurrency = 4,
@@ -73,7 +76,7 @@ export async function analyzeProject({
   onProgress(`Extracting facts from ${batches.length} batch(es)...`);
   let completed = 0;
   const calls = await mapLimit(batches, concurrency, async (batch) => {
-    const call = await callAgent({ prompt: extractionPrompt(batch), schema: EXTRACTION_SCHEMA, runAgent, cache, now });
+    const call = await callAgent({ prompt: extractionPrompt(batch), schema: EXTRACTION_SCHEMA, runAgent, cache, now, agent, model });
     completed += 1;
     onProgress(`  batch ${completed}/${batches.length} ${call.reused ? 'reused from cache' : `done in ${formatDuration(call.durationMs)}`}`);
     return call;
@@ -96,6 +99,8 @@ export async function analyzeProject({
     runAgent,
     cache,
     now,
+    agent,
+    model,
   });
   onProgress(`  synthesis ${synthesis.reused ? 'reused from cache' : `done in ${formatDuration(synthesis.durationMs)}`}`);
 
@@ -114,7 +119,7 @@ export async function analyzeProject({
     })),
     synthesis: { chars: factsJson.length, reused: synthesis.reused, durationMs: synthesis.durationMs, usage: synthesis.usage },
   };
-  return finalizeAnalysis({ synthesis: synthesis.output, facts, scan, projectName, language, batchCount: batches.length, generatedAt: now().toISOString(), metrics });
+  return finalizeAnalysis({ synthesis: synthesis.output, facts, scan, projectName, language, agent, batchCount: batches.length, generatedAt: now().toISOString(), metrics });
 }
 
 // Names from a run in another language would pull the new run back to that
@@ -199,7 +204,7 @@ function compactFacts(files, facts) {
   });
 }
 
-function finalizeAnalysis({ synthesis, facts, scan, projectName, language, batchCount, generatedAt, metrics }) {
+function finalizeAnalysis({ synthesis, facts, scan, projectName, language, agent, batchCount, generatedAt, metrics }) {
   const say = WARNINGS[language] ?? WARNINGS.en;
   const knownFiles = new Set(scan.files.map((file) => file.path));
   const warnings = [];
@@ -284,7 +289,7 @@ function finalizeAnalysis({ synthesis, facts, scan, projectName, language, batch
     generatedAt,
     language,
     project: { name: projectName },
-    agent: { type: 'codex' },
+    agent: { type: agent },
     overview: text(synthesis?.overview),
     components,
     dependencies,
