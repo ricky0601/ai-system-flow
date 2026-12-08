@@ -157,3 +157,12 @@ test('reports a stopped run through onStop before it rejects', withEnv({ FAKE_CL
     return /disallowed action \(Bash\)/.test(error.message);
   });
 }));
+
+test('does not start Claude Code once the analysis was stopped', async () => {
+  const error = new Error('another batch failed');
+  const stops = [];
+  await assert.rejects(createClaudeRunner({ command })({ prompt: 'x', schema: {}, stopped: () => error, onStop: (e) => stops.push(e) }), (e) => e === error);
+  assert.deepEqual(stops, [], 'nothing was started, so nothing had to be stopped');
+  const { output } = await createClaudeRunner({ command })({ prompt: 'x', schema: {}, stopped: () => null });
+  assert.equal(output.input, 'x');
+});

@@ -42,7 +42,8 @@ async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, k
   if (stop?.error) throw stop.error;
   const started = now().getTime();
   const onStop = stop ? (error) => { stop.error ??= error; } : undefined;
-  const { output, usage } = await runAgent({ prompt, schema, onStop });
+  const stopped = stop ? () => stop.error : undefined;
+  const { output, usage } = await runAgent({ prompt, schema, onStop, stopped });
   if (cache) await cache.set(key, output);
   return { output, reused: false, durationMs: now().getTime() - started, usage: addUsage(EMPTY_USAGE, usage) };
 }
@@ -52,8 +53,9 @@ async function callAgent({ prompt, schema, runAgent, cache, now, agent, model, k
  * citations are checked against the source, then the agent synthesizes the
  * architecture and workflows from the verified facts only.
  *
- * runAgent({ prompt, schema, onStop }) resolves to { output, usage }; it may
- * call onStop(error) as soon as it knows it will fail, before it has cleaned up.
+ * runAgent({ prompt, schema, onStop, stopped }) resolves to { output, usage }; it
+ * may call onStop(error) as soon as it knows it will fail, before it has cleaned
+ * up, and must not start the agent once stopped() returns an error.
  * cache, when given, is { get(key), set(key, value) }.
  * previous is the last saved analysis; its names guide the synthesis so the
  * map stays stable between runs.

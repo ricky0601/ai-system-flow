@@ -106,7 +106,7 @@ export async function loginCodex({ deviceAuth = false } = {}) {
 }
 
 export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
-  return async function runAgent({ prompt, schema, onStop }) {
+  return async function runAgent({ prompt, schema, onStop, stopped }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
     try {
       // Codex runs in an empty folder: the prompt is its only view of the project.
@@ -123,6 +123,7 @@ export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
         input: prompt,
         timeoutMs,
         onStop,
+        stopped,
         onLine(line) {
           let event;
           try {

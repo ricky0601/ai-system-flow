@@ -277,3 +277,23 @@ test('starts no batch once a running batch reports that it is stopping', async (
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(prompts.length, 2);
 });
+
+test('tells a runner that is still preparing that another batch failed', async () => {
+  // The second batch is still setting up when the first one fails; stopped()
+  // gives it the error so it does not start the agent.
+  const seen = [];
+  const runAgent = async (call) => {
+    if (seen.length === 0) {
+      seen.push(call.stopped());
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      throw new Error('stopped for a safety reason');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    seen.push(call.stopped());
+    return fakeAgent([])(call);
+  };
+  await assert.rejects(analyzeProject({ scan, runAgent, projectName: 'shop', batchChars: 1, concurrency: 2 }), /safety reason/);
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(seen[0], null);
+  assert.match(seen[1]?.message ?? '', /safety reason/);
+});
