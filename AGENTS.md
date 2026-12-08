@@ -36,6 +36,7 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
 | `ci/` | Windows smoke test and the fake Codex it drives. Not published. |
+| `docs/troubleshooting/` | One file per CI or development problem, in a fixed format; see its `README.md`. Not published. |
 
 ## Invariants
 
