@@ -51,7 +51,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 |---|---|---|
 | `agent` | `"codex"` | Agent used for analysis: `"codex"` (Codex CLI) or `"claude"` (Claude Code). |
 | `model` | `null` | Claude Code only: the model alias or full name, such as `"sonnet"`, `"opus"`, or `"claude-sonnet-5"`. `null` uses `"sonnet"`, which every Claude plan includes; your Claude Code default model and settings are not used. A model your plan does not include stops with a message, or uses your usage credits if you turned them on. Changing it analyzes everything again. Must stay `null` for Codex. |
-| `language` | `"en"` | Language of the web view and of the agent's descriptions: `"en"` or `"ko"` (`"KR"`, `"ko-KR"`, `"US"` are accepted too). Changing it re-runs only the final synthesis step; code, paths, and ids stay as written. |
+| `language` | `"en"` | Language of the web view and of the agent's descriptions: `"en"` or `"ko"` (`"KR"`, `"ko-KR"`, `"US"` are accepted too). Changing it re-runs only the final synthesis step when the extracted facts are cached; code, paths, and ids stay as written. |
 | `include` | `["."]` | Folders or files to read, relative to the project folder. |
 | `exclude` | dependencies, build output, lockfiles, tests, `docs`, licenses, changelogs, SVGs | Names or globs without `/` (`dist`, `*.test.*`) match a file or folder at any depth. Entries with `/` (`docs/generated`) match that path from the project root. |
 | `respectGitignore` | `true` | Also skip what the project's `.gitignore` files ignore. |

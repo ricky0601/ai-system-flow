@@ -142,7 +142,7 @@ async function start({ cwd, flags, out }) {
     if (analysis?.version !== ANALYSIS_VERSION) throw new Error('The saved analysis was created by another ai-system-flow version. Run "ai-system-flow start" without --reuse.');
     const savedLanguage = analysis.language ?? 'en';
     if (savedLanguage !== config.language) {
-      out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "ai-system-flow start" without --reuse to regenerate it; only the final synthesis step runs again.`);
+      out(`Note: the saved analysis is in "${savedLanguage}" but "language" is "${config.language}". Run "ai-system-flow start" without --reuse to regenerate it; if the extracted facts are still cached, only the final synthesis step runs again.`);
     }
     const savedAgent = analysis.agent?.type;
     if (savedAgent && savedAgent !== config.agent) {

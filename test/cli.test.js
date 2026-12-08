@@ -182,16 +182,17 @@ test('agent commands and start follow the agent set in the config', { skip: proc
   assert.match(blocked.stderr, /Claude Code attempted a disallowed action \(Bash\)/);
 });
 
-test('start --reuse notes when the saved analysis came from another agent', async () => {
+test('start --reuse notes when the saved analysis came from another agent or language', async () => {
   const cwd = await tempDir();
   // A taken port makes start stop right after the note instead of serving.
   const blocker = net.createServer();
   await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
   try {
-    await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', port: blocker.address().port }));
+    await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', language: 'ko', port: blocker.address().port }));
     await writeTree(cwd, { '.ai-system-flow/analysis.json': JSON.stringify({ version: ANALYSIS_VERSION, language: 'en', agent: { type: 'codex' } }) });
     const reuse = await run(['start', '--reuse', '--no-open'], cwd);
     assert.match(reuse.stdout, /made with "codex" but "agent" is "claude"/);
+    assert.match(reuse.stdout, /is in "en" but "language" is "ko".*if the extracted facts are still cached, only the final synthesis step runs again/);
     assert.match(reuse.stderr, /already in use/);
   } finally {
     blocker.close();
