@@ -306,11 +306,19 @@ function finalizeAnalysis({ synthesis, facts, scan, projectName, language, batch
 async function mapLimit(items, limit, fn) {
   const results = new Array(items.length);
   let next = 0;
+  let failed = false;
+  // After a failure no further item starts: a run stopped for a safety reason
+  // must not send the remaining batches.
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const index = next;
       next += 1;
-      results[index] = await fn(items[index], index);
+      try {
+        results[index] = await fn(items[index], index);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));

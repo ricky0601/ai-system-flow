@@ -192,3 +192,20 @@ test('adding a file only changes the batches next to it', () => {
   assert.ok(after.length > 10);
   assert.ok(changed <= 2, `${changed} of ${after.length} batches changed`);
 });
+
+test('sends no further batches after one fails', async () => {
+  // Three batches, two workers: the first call fails at once while the second
+  // is still running; the third batch must never be sent.
+  const three = { ...scan, files: [...scan.files, { ...scan.files[0], path: 'src/extra.js' }] };
+  const prompts = [];
+  const agent = fakeAgent([]);
+  const runAgent = async (call) => {
+    prompts.push(call.prompt);
+    if (prompts.length === 1) throw new Error('stopped for a safety reason');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return agent(call);
+  };
+  await assert.rejects(analyzeProject({ scan: three, runAgent, projectName: 'shop', batchChars: 1, concurrency: 2 }), /safety reason/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(prompts.length, 2);
+});
