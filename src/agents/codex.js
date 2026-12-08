@@ -1,8 +1,10 @@
-import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { AgentError, quoteWindowsArg, runAgentProcess } from './process.js';
+
+export { AgentError, quoteWindowsArg };
 
 const COMMAND = 'codex';
 // Removed so Codex uses the user's ChatGPT login instead of API-key billing.
@@ -10,13 +12,6 @@ const STRIPPED_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'];
 // Anything else (shell commands, file edits, web search, MCP calls) aborts the run.
 const ALLOWED_ITEM_TYPES = new Set(['agent_message', 'reasoning', 'todo_list']);
 const NOT_INSTALLED = 'Codex CLI was not found. Install it with "npm install -g @openai/codex" and run "ai-system-flow agent login".';
-
-export class AgentError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'AgentError';
-  }
-}
 
 export function codexExecArgs({ workDir, schemaFile, outputFile }) {
   return [
@@ -89,12 +84,6 @@ export function resolveCodexCommand({ platform = process.platform, env = process
     }
   }
   return null;
-}
-
-/** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
-export function quoteWindowsArg(arg) {
-  if (/^[A-Za-z0-9_\-.:\\/=,@+]+$/.test(arg)) return arg;
-  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 }
 
 export async function getCodexLoginStatus() {
@@ -172,88 +161,8 @@ function describeFailure(lastError, stderr) {
   return `Codex exited with an error${message ? `: ${message}` : '.'}`;
 }
 
-// On Windows, killing the wrapper process would leave the native Codex
-// process running, so the whole tree is ended.
-function stopTree(child) {
-  if (process.platform === 'win32' && child.pid) {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
-  } else {
-    child.kill('SIGTERM');
-  }
-}
-
-function runCodex(args, { cwd, input, inherit = false, timeoutMs = 0, onLine } = {}) {
+function runCodex(args, options = {}) {
   const env = { ...process.env };
   for (const key of STRIPPED_ENV) delete env[key];
-
-  const resolved = resolveCodexCommand({ env });
-  if (!resolved) return Promise.reject(new AgentError(NOT_INSTALLED));
-  const fullArgs = [...resolved.prefixArgs, ...args];
-  const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true };
-
-  return new Promise((resolve, reject) => {
-    const child = resolved.shell
-      ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
-      : spawn(resolved.command, fullArgs, options);
-    let stdout = '';
-    let stderr = '';
-    let pending = '';
-    let settled = false;
-    let timer = null;
-
-    const finish = (error, value) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      if (!error) return resolve(value);
-      if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(error);
-      stopTree(child);
-      // Report only once the process has ended: on Windows a running Codex keeps
-      // its working folder locked, so cleaning up earlier would fail.
-      const giveUp = setTimeout(() => reject(error), 5000);
-      child.once('exit', () => {
-        clearTimeout(giveUp);
-        reject(error);
-      });
-    };
-    const emitLine = (line) => {
-      if (!onLine || !line.trim()) return;
-      try {
-        onLine(line);
-      } catch (error) {
-        finish(error);
-      }
-    };
-
-    child.on('error', (error) => finish(error.code === 'ENOENT' ? new AgentError(NOT_INSTALLED) : error));
-    if (timeoutMs) {
-      timer = setTimeout(() => finish(new AgentError(`Codex did not finish within ${Math.round(timeoutMs / 60_000)} minutes.`)), timeoutMs);
-    }
-    if (!inherit) {
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      child.stdout.on('data', (chunk) => {
-        if (!onLine) {
-          stdout = (stdout + chunk).slice(-65_536);
-          return;
-        }
-        pending += chunk;
-        let newline;
-        while ((newline = pending.indexOf('\n')) >= 0) {
-          const line = pending.slice(0, newline);
-          pending = pending.slice(newline + 1);
-          emitLine(line);
-        }
-      });
-      child.stderr.on('data', (chunk) => {
-        stderr = (stderr + chunk).slice(-16_384);
-      });
-      child.stdin.on('error', () => {});
-      child.stdin.end(input ?? '');
-    }
-    child.on('close', (code) => {
-      emitLine(pending);
-      finish(null, { code, stdout, stderr });
-    });
-  });
+  return runAgentProcess({ resolved: resolveCodexCommand({ env }), args, env, label: 'Codex', notInstalled: NOT_INSTALLED, ...options });
 }
