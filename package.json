@@ -1,0 +1,21 @@
+{
+  "name": "flowvellum",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Visualize local project architecture and workflows with your own AI agent.",
+  "type": "module",
+  "bin": {
+    "flowvellum": "bin/flowvellum.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "web"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  }
+}
