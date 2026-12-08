@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <title>Flowvellum</title>
+    <link rel="stylesheet" href="/app.css">
+  </head>
+  <body>
+    <header class="appbar">
+      <a class="brand" href="#map" aria-label="Flowvellum home">
+        <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="17" height="17" rx="4" />
+          <path d="M5.5 13.5 9 8.5l2.5 3 3-5" />
+        </svg>
+        <span>Flowvellum</span>
+      </a>
+      <div class="project" id="project"></div>
+      <nav class="tabs" id="tabs" aria-label="Views"></nav>
+    </header>
+    <main class="main" id="main" tabindex="-1">
+      <p class="loading">Loading analysis</p>
+    </main>
+    <div class="scrim" id="scrim"></div>
+    <aside class="drawer" id="drawer" aria-labelledby="drawer-title" inert>
+      <div class="drawer-head">
+        <div class="drawer-titles">
+          <p class="drawer-eyebrow" id="drawer-eyebrow"></p>
+          <h2 class="drawer-title" id="drawer-title" tabindex="-1"></h2>
+        </div>
+        <button class="icon-button" id="drawer-close" type="button" aria-label="Close details"></button>
+      </div>
+      <div class="drawer-body" id="drawer-body"></div>
+    </aside>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
