@@ -14,6 +14,7 @@ const ICONS = {
   map: '<path d="M14.1 5.55a2 2 0 0 0 1.8 0l3.65-1.83A1 1 0 0 1 21 4.62v12.76a1 1 0 0 1-.55.9l-4.55 2.27a2 2 0 0 1-1.8 0l-4.2-2.1a2 2 0 0 0-1.8 0l-3.65 1.83A1 1 0 0 1 3 19.38V6.62a1 1 0 0 1 .55-.9l4.55-2.27a2 2 0 0 1 1.8 0zM15 5.76v15M9 3.24v15"/>',
   arrowRight: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
+  back: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
 };
 
 const LANES = [
@@ -36,6 +37,9 @@ const state = {
   tab: 'map',
   flowId: null,
   selection: null,
+  // Map selection read from the URL (#map/node/<id> or #map/link/<index>), so
+  // browser back and forward walk through what was looked at.
+  route: null,
   hover: null,
   flowFocus: null,
   search: '',
@@ -140,12 +144,19 @@ function openDrawer({ eyebrow, title, body }) {
   document.body.classList.add('drawer-open');
 }
 
-function closeDrawer({ keepSelection = false } = {}) {
+function hidePanel() {
   const drawer = $('drawer');
   drawer.classList.remove('is-open');
   drawer.inert = true;
   document.body.classList.remove('drawer-open');
-  if (!keepSelection && state.selection) {
+}
+
+// What the user asks for when closing. On the map the selection lives in the
+// URL, so closing is a navigation that back can undo.
+function closeDrawer() {
+  if (state.tab === 'map' && state.route) return navigate('#map', { chain: false });
+  hidePanel();
+  if (state.selection) {
     state.selection = null;
     applyHighlight();
   }
@@ -157,9 +168,17 @@ function section(title, ...content) {
 
 function connectionRow(dep, direction) {
   const other = direction === 'out' ? dep.to : dep.from;
-  return el('li', {}, el('button', { type: 'button', class: 'row-button', onclick: () => selectDependency(dep) },
-    el('span', { class: 'row-main' }, el('span', { class: 'row-arrow', 'aria-hidden': 'true' }, direction === 'out' ? '→' : '←'), componentName(other)),
-    el('span', { class: 'row-meta' }, dep.status === 'inferred' ? t('inferred') : t.relation(dep.kind))));
+  return el('li', { class: 'row' },
+    el('button', { type: 'button', class: 'row-button', onclick: () => selectComponent(other) },
+      el('span', { class: 'row-main' }, el('span', { class: 'row-arrow', 'aria-hidden': 'true' }, direction === 'out' ? '→' : '←'), componentName(other)),
+      el('span', { class: 'row-meta' }, dep.status === 'inferred' ? t('inferred') : t.relation(dep.kind))),
+    el('button', {
+      type: 'button',
+      class: dep.status === 'inferred' ? 'row-detail is-inferred' : 'row-detail',
+      'aria-label': t('connectionDetails', componentName(other)),
+      title: t('connectionDetails', componentName(other)),
+      onclick: () => selectDependency(dep),
+    }, '§'));
 }
 
 function showComponentDetails(component) {
@@ -449,25 +468,63 @@ function applyHighlight() {
   if (count) count.textContent = state.search ? t('matches', nodes.size) : '';
 }
 
+// Set before a navigation we start, then stored on the new history entry:
+// how many selections deep the user is, which decides if Back is shown.
+let pendingDepth = null;
+
+function navigate(hash, { chain }) {
+  if (location.hash === hash) return;
+  pendingDepth = chain ? (history.state?.depth ?? 0) + 1 : 0;
+  location.hash = hash;
+}
+
 function selectComponent(id) {
   const component = state.components.get(id);
   if (!component) return;
+  if (state.tab === 'map') return navigate(`#map/node/${encodeURIComponent(id)}`, { chain: Boolean(state.route) });
   state.selection = { type: 'component', id };
-  applyHighlight();
   showComponentDetails(component);
 }
 
 function selectDependency(dep) {
   const index = state.data.dependencies.indexOf(dep);
+  if (index < 0) return;
+  if (state.tab === 'map') return navigate(`#map/link/${index}`, { chain: Boolean(state.route) });
   state.selection = { type: 'dependency', index };
-  applyHighlight();
   showDependencyDetails(dep);
 }
 
 function clearMapFocus() {
+  if (state.route) navigate('#map', { chain: false });
+}
+
+// Drops the selection without adding a history entry, for when another map
+// control (search) takes over the highlight.
+function dropSelection() {
   state.selection = null;
-  closeDrawer({ keepSelection: true });
+  state.route = null;
+  hidePanel();
+  if (location.hash !== '#map') history.replaceState(null, '', '#map');
+}
+
+function applyRoute({ animate = true } = {}) {
+  const route = state.route;
+  const dep = route?.type === 'dependency' ? state.data.dependencies[route.index] : null;
+  const component = route?.type === 'component' ? state.components.get(route.id) : null;
+  const backButton = $('drawer-back');
+  const focusWasInPanel = $('drawer').contains(document.activeElement);
+  if (!component && !dep) {
+    state.selection = null;
+    hidePanel();
+  } else {
+    state.selection = component ? { type: 'component', id: component.id } : { type: 'dependency', index: route.index };
+    if (component) showComponentDetails(component);
+    else showDependencyDetails(dep);
+    if (focusWasInPanel) $('drawer-title').focus({ preventScroll: true });
+  }
+  backButton.hidden = !state.selection || !(history.state?.depth > 0);
   applyHighlight();
+  if (state.selection) revealSelection({ animate });
 }
 
 function applyView() {
@@ -487,7 +544,110 @@ function canvasSize() {
 // readable and panned instead of shrunk to fit.
 const MIN_FIT_SCALE = 0.85;
 
+let viewAnimation = 0;
+const cancelViewAnimation = () => { viewAnimation += 1; };
+
+function animateView(target) {
+  const token = ++viewAnimation;
+  const from = { ...state.view };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    state.view = target;
+    return applyView();
+  }
+  const start = performance.now();
+  const step = (now) => {
+    if (token !== viewAnimation) return;
+    const p = Math.min(1, (now - start) / 280);
+    const e = 1 - (1 - p) ** 3;
+    state.view = { x: from.x + (target.x - from.x) * e, y: from.y + (target.y - from.y) * e, k: from.k + (target.k - from.k) * e };
+    applyView();
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+// The part of the canvas not covered by the search box, the bottom controls,
+// or the open detail panel (right side on wide screens, bottom sheet on narrow).
+function visibleArea() {
+  const canvas = document.querySelector('.map-canvas');
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const area = { x0: 24, y0: 72, x1: rect.width - 24, y1: rect.height - 64, cramped: false };
+  const drawer = $('drawer');
+  if (drawer.classList.contains('is-open')) {
+    if (matchMedia('(max-width: 800px)').matches) {
+      const top = window.innerHeight - drawer.offsetHeight - rect.top - 16;
+      if (top - area.y0 > 120) area.y1 = Math.min(area.y1, top);
+      // The sheet leaves no room for a map: park the selection right under the
+      // search box so it is in place once the sheet is closed.
+      else area.cramped = true;
+    } else {
+      const left = window.innerWidth - 12 - drawer.offsetWidth - rect.left - 24;
+      if (left - area.x0 > 240) area.x1 = Math.min(area.x1, left);
+    }
+  }
+  return area;
+}
+
+// Brings the selection and its direct connections into the visible area.
+// Leaves the view alone when they are already visible, never zooms in, and
+// zooms out no further than READABLE_SCALE unless the user already has.
+const READABLE_SCALE = 0.6;
+function revealSelection({ animate = true } = {}) {
+  const area = visibleArea();
+  const selection = state.selection;
+  if (!area || !selection || !state.graph) return;
+  const { dependencies } = state.data;
+  const anchor = selection.type === 'component' ? selection.id : dependencies[selection.index].from;
+  const ids = new Set([anchor]);
+  if (selection.type === 'component') {
+    for (const dep of dependencies) {
+      if (dep.from === anchor) ids.add(dep.to);
+      if (dep.to === anchor) ids.add(dep.from);
+    }
+  } else {
+    ids.add(dependencies[selection.index].to);
+  }
+  const points = [...ids].map((id) => state.graph.layout.position.get(id)).filter(Boolean);
+  if (!points.length) return;
+  const pad = 16;
+  const box = {
+    x: Math.min(...points.map((p) => p.x)) - pad,
+    y: Math.min(...points.map((p) => p.y)) - pad,
+    x2: Math.max(...points.map((p) => p.x + NODE_W)) + pad,
+    y2: Math.max(...points.map((p) => p.y + NODE_H)) + pad,
+  };
+  const { x, y, k } = state.view;
+  const a = state.graph.layout.position.get(anchor);
+  if (area.cramped) {
+    const target = { k, x: (area.x0 + area.x1) / 2 - (a.x + NODE_W / 2) * k, y: area.y0 - a.y * k };
+    state.viewTouched = true;
+    return animate ? animateView(target) : (cancelViewAnimation(), (state.view = target), applyView());
+  }
+  const inside = box.x * k + x >= area.x0 && box.x2 * k + x <= area.x1 && box.y * k + y >= area.y0 && box.y2 * k + y <= area.y1;
+  if (inside) return;
+
+  const width = area.x1 - area.x0;
+  const height = area.y1 - area.y0;
+  const fit = Math.min(width / (box.x2 - box.x), height / (box.y2 - box.y));
+  const nextK = Math.min(k, Math.max(Math.min(k, READABLE_SCALE), fit));
+  let nextX = area.x0 + (width - (box.x2 - box.x) * nextK) / 2 - box.x * nextK;
+  let nextY = area.y0 + (height - (box.y2 - box.y) * nextK) / 2 - box.y * nextK;
+  // When everything cannot fit, keep at least the selected component in view.
+  nextX = Math.min(Math.max(nextX, area.x0 - a.x * nextK), area.x1 - (a.x + NODE_W) * nextK);
+  nextY = Math.min(Math.max(nextY, area.y0 - a.y * nextK), area.y1 - (a.y + NODE_H) * nextK);
+  const target = { x: nextX, y: nextY, k: nextK };
+  state.viewTouched = true;
+  if (animate) animateView(target);
+  else {
+    cancelViewAnimation();
+    state.view = target;
+    applyView();
+  }
+}
+
 function fitToBox(box, maxScale = 1) {
+  cancelViewAnimation();
   const size = canvasSize();
   if (!size || !size.width) return;
   const top = 64;
@@ -518,6 +678,7 @@ function fitToNodes(ids) {
 }
 
 function zoomAt(px, py, factor) {
+  cancelViewAnimation();
   const { x, y, k } = state.view;
   const next = Math.min(2.5, Math.max(0.2, k * factor));
   state.view = { k: next, x: px - (px - x) * (next / k), y: py - (py - y) * (next / k) };
@@ -539,6 +700,7 @@ function attachPanZoom(canvas) {
   canvas.addEventListener('pointerdown', (event) => {
     if (event.target.closest('.map-overlay')) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
+    cancelViewAnimation();
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     if (pointers.size === 1) {
       drag = { x: event.clientX, y: event.clientY, vx: state.view.x, vy: state.view.y, moving: false, id: event.pointerId };
@@ -595,6 +757,7 @@ function attachPanZoom(canvas) {
   canvas.addEventListener('wheel', (event) => {
     if (event.target.closest('.map-overlay')) return;
     event.preventDefault();
+    cancelViewAnimation();
     const rect = canvas.getBoundingClientRect();
     if (event.ctrlKey || event.metaKey) {
       zoomAt(event.clientX - rect.left, event.clientY - rect.top, Math.exp(-event.deltaY * 0.01));
@@ -649,9 +812,8 @@ function renderMap() {
     oninput: (event) => {
       state.search = event.target.value.trim();
       if (state.search) {
-        state.selection = null;
+        dropSelection();
         state.flowFocus = null;
-        closeDrawer({ keepSelection: true });
         renderFocusBanner();
       }
       applyHighlight();
@@ -660,10 +822,7 @@ function renderMap() {
       if (event.key === 'Enter') {
         const { nodes } = focusSets();
         const first = [...nodes][0];
-        if (first) {
-          fitToNodes([...nodes]);
-          selectComponent(first);
-        }
+        if (first) selectComponent(first);
       } else if (event.key === 'Escape') {
         event.target.value = '';
         state.search = '';
@@ -697,7 +856,7 @@ function renderMap() {
       applyView();
     }
     renderFocusBanner();
-    applyHighlight();
+    applyRoute({ animate: false });
   });
   return el('section', { class: 'map-view' }, summary, canvas);
 }
@@ -895,9 +1054,14 @@ function renderCoverage() {
 const TABS = ['map', 'workflows', 'coverage'];
 
 function parseHash() {
-  const [tab, arg] = location.hash.slice(1).split('/');
+  const [tab, arg, ...rest] = location.hash.slice(1).split('/');
   state.tab = TABS.includes(tab) ? tab : 'map';
   if (state.tab === 'workflows' && arg) state.flowId = decodeURIComponent(arg);
+  state.route = null;
+  if (state.tab === 'map' && rest[0]) {
+    if (arg === 'node') state.route = { type: 'component', id: decodeURIComponent(rest[0]) };
+    else if (arg === 'link' && /^\d+$/.test(rest[0])) state.route = { type: 'dependency', index: Number(rest[0]) };
+  }
 }
 
 function render({ keepScroll = false, refocus = null } = {}) {
@@ -942,15 +1106,27 @@ async function main() {
     el('span', { class: 'project-name' }, project.name),
     el('span', { class: 'project-meta' }, `${t('files', coverage.totals.files)} · ${formatDate(generatedAt)}`));
   $('drawer-close').append(icon('close', 18));
+  $('drawer-back').append(icon('back', 18));
+  $('drawer-back').setAttribute('aria-label', t('back'));
+  $('drawer-back').title = t('back');
+  $('drawer-back').addEventListener('click', () => history.back());
   $('drawer-close').addEventListener('click', () => closeDrawer());
   $('scrim').addEventListener('click', () => closeDrawer());
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.body.classList.contains('drawer-open')) closeDrawer();
   });
   window.addEventListener('hashchange', () => {
+    if (pendingDepth !== null) {
+      history.replaceState({ depth: pendingDepth }, '');
+      pendingDepth = null;
+    }
     const previous = state.tab;
     parseHash();
-    if (previous !== state.tab) closeDrawer({ keepSelection: state.tab === 'map' });
+    if (previous === 'map' && state.tab === 'map' && state.graph) return applyRoute();
+    if (previous !== state.tab) {
+      hidePanel();
+      state.selection = null;
+    }
     render();
     if (previous !== state.tab) $('main').scrollTop = 0;
   });
