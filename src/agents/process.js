@@ -26,9 +26,10 @@ function stopTree(child) {
 /**
  * Runs an agent CLI. resolved is { command, prefixArgs, shell } or null when the
  * CLI is not installed. With onLine, stdout is delivered line by line; an error
- * thrown from onLine stops the process tree and rejects.
+ * thrown from onLine stops the process tree and rejects. onStop(error) is called
+ * as soon as a run fails, before waiting for the process tree to end.
  */
-export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd, input, inherit = false, timeoutMs = 0, onLine }) {
+export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd, input, inherit = false, timeoutMs = 0, onLine, onStop }) {
   if (!resolved) return Promise.reject(new AgentError(notInstalled));
   const fullArgs = [...resolved.prefixArgs, ...args];
   const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true };
@@ -48,6 +49,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       settled = true;
       clearTimeout(timer);
       if (!error) return resolve(value);
+      onStop?.(error);
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(error);
       stopTree(child);
       // Report only once the process has ended: on Windows a running agent keeps

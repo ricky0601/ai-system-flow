@@ -135,3 +135,12 @@ test('fails closed on hooks, extra tools, tool calls, API keys, unreadable outpu
     await withEnv({ FAKE_CLAUDE_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: {} }), pattern, mode))();
   }
 });
+
+test('reports a stopped run through onStop before it rejects', withEnv({ FAKE_CLAUDE_MODE: 'tool' }, async () => {
+  const stops = [];
+  const run = createClaudeRunner({ command })({ prompt: 'x', schema: {}, onStop: (error) => stops.push(error) });
+  await assert.rejects(run, (error) => {
+    assert.deepEqual(stops, [error]);
+    return /disallowed action \(Bash\)/.test(error.message);
+  });
+}));

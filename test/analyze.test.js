@@ -227,3 +227,53 @@ test('sends no further batches after one fails', async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(prompts.length, 2);
 });
+
+test('sends no batch whose cache lookup ends after another batch failed', async () => {
+  // Two workers: the first batch misses the cache and fails; the second batch's
+  // cache lookup only finishes afterwards and must not reach the agent.
+  let releaseLookup;
+  const slowLookup = new Promise((resolve) => { releaseLookup = resolve; });
+  let lookups = 0;
+  const cache = {
+    async get() {
+      lookups += 1;
+      if (lookups === 2) await slowLookup;
+      return undefined;
+    },
+    async set() {},
+  };
+  const prompts = [];
+  const runAgent = async (call) => {
+    prompts.push(call.prompt);
+    throw new Error('stopped for a safety reason');
+  };
+  const run = analyzeProject({ scan, runAgent, cache, projectName: 'shop', batchChars: 1, concurrency: 2 });
+  await assert.rejects(run, /safety reason/);
+  releaseLookup();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(prompts.length, 1);
+});
+
+test('starts no batch once a running batch reports that it is stopping', async () => {
+  // The first batch reports its failure at once but only rejects after its
+  // process has ended; the second batch finishes in between, and the third
+  // batch must not start.
+  const three = { ...scan, files: [...scan.files, { ...scan.files[0], path: 'src/extra.js' }] };
+  const prompts = [];
+  const agent = fakeAgent([]);
+  const runAgent = async (call) => {
+    prompts.push(call.prompt);
+    if (prompts.length === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const error = new Error('stopped for a safety reason');
+      call.onStop(error);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      throw error;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return agent(call);
+  };
+  await assert.rejects(analyzeProject({ scan: three, runAgent, projectName: 'shop', batchChars: 1, concurrency: 2 }), /safety reason/);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(prompts.length, 2);
+});
