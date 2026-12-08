@@ -69,4 +69,6 @@ test('accepts a model name for Claude Code only, never one that reads as a flag'
     assert.throws(() => validateConfig({ agent: 'claude', model }), /"model" must be null or a model name/, JSON.stringify(model));
   }
   assert.throws(() => validateConfig({ model: 'gpt-5' }), /"model" is not supported for Codex yet/);
+  // An invalid agent is reported as such, even when it cannot be used as a lookup key.
+  assert.throws(() => validateConfig({ agent: { toString: 0 }, model: 'opus' }), /"agent" must be one of/);
 });

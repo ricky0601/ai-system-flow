@@ -122,7 +122,7 @@ export function validateConfig(data) {
   const model = data.model ?? defaults.model;
   if (model !== null && (typeof model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,99}$/.test(model))) {
     errors.push('"model" must be null or a model name such as "sonnet" or "opus".');
-  } else if (model !== null && AGENTS[agent] && !AGENTS[agent].defaultModel) {
+  } else if (model !== null && SUPPORTED_AGENTS.includes(agent) && !AGENTS[agent].defaultModel) {
     errors.push(`"model" is not supported for ${AGENTS[agent].label} yet; leave it null.`);
   }
 
