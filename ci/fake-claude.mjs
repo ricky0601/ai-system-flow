@@ -63,6 +63,7 @@ if (command === 'auth status --json') {
       },
     };
     print({ type: 'assistant', message: { content: [{ type: 'tool_use', name: mode === 'tool' ? 'Bash' : 'StructuredOutput', input: output }] } });
+    print({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
     print({
       type: 'result',
       subtype: 'success',

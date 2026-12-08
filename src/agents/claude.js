@@ -19,6 +19,10 @@ const ADDED_ENV = { CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1', CLAUDE_CODE_DISABLE_AUT
 const OUTPUT_TOOL = 'StructuredOutput';
 // Content the model may produce besides the structured-output tool call.
 const ALLOWED_BLOCK_TYPES = new Set(['text', 'thinking', 'redacted_thinking', 'tool_result']);
+// Event types a print-mode run emits; any other type could carry something the
+// checks below do not see.
+const MESSAGE_EVENTS = new Set(['assistant', 'user']);
+const OTHER_EVENTS = new Set(['system', 'rate_limit_event', 'result']);
 const NOT_INSTALLED = 'Claude Code was not found. Install it from https://code.claude.com and run "ai-system-flow agent login".';
 const SHIM_ONLY = 'Claude Code was found only as a claude.cmd wrapper, which cannot be started safely with JSON arguments. Install Claude Code with the native installer from https://code.claude.com or with npm.';
 
@@ -58,10 +62,18 @@ export function claudeEnv(base = process.env) {
  * Checks one stream-json event. Throws when the session could do more than
  * answer: a hook runs, a tool other than the structured output is available or
  * called, an MCP server, skill, command or non-built-in plugin is loaded, or an
- * API key is used. Returns an error message for API error events, else null.
+ * API key is used, or an event cannot be checked. Returns an error message for
+ * API error events, else null.
  */
 export function inspectClaudeEvent(event, state = {}) {
-  if (event?.type === 'system') {
+  const type = event?.type;
+  if (!MESSAGE_EVENTS.has(type) && !OTHER_EVENTS.has(type)) {
+    throw new AgentError(`${LABEL} printed an event that cannot be checked (${typeof type === 'string' ? type : 'no type'}). The analysis was stopped.`);
+  }
+  // An answer that arrives before the setup was checked is not accepted; an
+  // error result still fails the run with its own message.
+  if (type === 'result' && !state.initialized && !event.is_error) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
+  if (type === 'system') {
     if (typeof event.subtype === 'string' && event.subtype.startsWith('hook_')) {
       throw new AgentError(`${LABEL} ran a hook (${event.hook_name ?? event.subtype}). The analysis was stopped.`);
     }
@@ -71,10 +83,11 @@ export function inspectClaudeEvent(event, state = {}) {
     }
     return null;
   }
-  if (event?.type === 'assistant' || event?.type === 'user') {
+  if (MESSAGE_EVENTS.has(type)) {
     if (!state.initialized) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
     const content = event.message?.content;
-    for (const block of Array.isArray(content) ? content : []) {
+    if (!Array.isArray(content)) throw new AgentError(`${LABEL} printed a message that cannot be checked. The analysis was stopped.`);
+    for (const block of content) {
       const allowed = ALLOWED_BLOCK_TYPES.has(block?.type) || (block?.type === 'tool_use' && block.name === OUTPUT_TOOL);
       if (!allowed) {
         throw new AgentError(`${LABEL} attempted a disallowed action (${block?.name ?? block?.type}). The analysis was stopped.`);
