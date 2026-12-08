@@ -1,0 +1,71 @@
+// Runs on a Windows CI runner. Exercises the real spawn paths for Codex: the npm
+// shim entry run with Node, the shell fallback for other .cmd shims, stopping a
+// hung run, and the actual @openai/codex package when it is installed.
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { codexExecArgs, createCodexRunner, getCodexLoginStatus, resolveCodexCommand } from '../src/agents/codex.js';
+
+assert.equal(process.platform, 'win32', 'this smoke test is for Windows');
+const fake = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url));
+const base = await mkdtemp(path.join(os.tmpdir(), 'asf smoke '));
+const originalPath = process.env.PATH;
+// Temp folders with spaces must survive quoting.
+process.env.TEMP = process.env.TMP = path.join(base, 'temp dir');
+await mkdir(process.env.TEMP);
+
+async function shimDir(name, { withEntry }) {
+  const dir = path.join(base, name);
+  await mkdir(dir, { recursive: true });
+  if (withEntry) {
+    const entryDir = path.join(dir, 'node_modules', '@openai', 'codex', 'bin');
+    await mkdir(entryDir, { recursive: true });
+    await cp(fake, path.join(entryDir, 'codex.js'));
+    await writeFile(path.join(dir, 'codex.cmd'), '@echo off\r\nexit /b 9\r\n');
+  } else {
+    await writeFile(path.join(dir, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${fake}" %*\r\n`);
+  }
+  return dir;
+}
+
+const prompt = 'Line one\n"quoted" & <tag> | 100% 한국어\nend';
+for (const [name, withEntry, shell] of [['npm shim', true, false], ['plain shim', false, true]]) {
+  process.env.PATH = `${await shimDir(name, { withEntry })};${originalPath}`;
+  const resolved = resolveCodexCommand();
+  assert.equal(resolved.shell, shell, `${name}: shell`);
+
+  assert.deepEqual(await getCodexLoginStatus(), { loggedIn: true, method: 'chatgpt' }, `${name}: login status`);
+  const { output, usage } = await createCodexRunner()({ prompt, schema: { type: 'object' } });
+  const expected = codexExecArgs({ workDir: 'W', schemaFile: 'S', outputFile: 'O' });
+  assert.equal(output.args.length, expected.length, `${name}: argument count`);
+  assert.ok(output.args.includes('web_search="disabled"'), `${name}: quoted config value`);
+  assert.ok(output.args[output.args.indexOf('-C') + 1].includes('temp dir'), `${name}: path with a space`);
+  assert.equal(output.input, prompt, `${name}: prompt on stdin`);
+  assert.equal(output.schemaExists, true, `${name}: schema file`);
+  assert.equal(usage.inputTokens, 7, `${name}: usage`);
+  console.log(`ok - ${name}`);
+}
+
+// A hung run is stopped together with the process behind the shell.
+const pidFile = path.join(base, 'hang.pid');
+process.env.FAKE_CODEX_HANG = pidFile;
+await assert.rejects(createCodexRunner({ timeoutMs: 3000 })({ prompt: 'x', schema: {} }), /did not finish/);
+delete process.env.FAKE_CODEX_HANG;
+await new Promise((resolve) => setTimeout(resolve, 1500));
+const pid = Number(await readFile(pidFile, 'utf8'));
+assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'hung codex process was stopped');
+console.log('ok - timeout stops the process tree');
+
+// The real package, when CI installed it: found and runnable, but not logged in.
+process.env.PATH = originalPath;
+if (process.env.EXPECT_REAL_CODEX) {
+  const resolved = resolveCodexCommand();
+  assert.ok(resolved, 'real codex found on PATH');
+  console.log('real codex resolves to', resolved);
+  const status = await getCodexLoginStatus();
+  console.log('real codex login status', status);
+  assert.notEqual(status.method, 'chatgpt', 'CI is not signed in to ChatGPT');
+  console.log('ok - real @openai/codex runs');
+}

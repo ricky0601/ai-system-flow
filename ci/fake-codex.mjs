@@ -1,0 +1,22 @@
+// Stands in for Codex in the Windows smoke test: records how it was called.
+import { existsSync, writeFileSync } from 'node:fs';
+
+const args = process.argv.slice(2);
+if (args[0] === 'login') {
+  console.log('Logged in using ChatGPT');
+  process.exit(0);
+}
+if (process.env.FAKE_CODEX_HANG) {
+  writeFileSync(process.env.FAKE_CODEX_HANG, String(process.pid));
+  setInterval(() => {}, 1000);
+} else {
+  const output = args[args.indexOf('--output-last-message') + 1];
+  const schema = args[args.indexOf('--output-schema') + 1];
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => { input += chunk; });
+  process.stdin.on('end', () => {
+    writeFileSync(output, JSON.stringify({ args, input, schemaExists: existsSync(schema) }));
+    console.log(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 7, output_tokens: 3 } }));
+  });
+}

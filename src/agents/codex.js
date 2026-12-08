@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,6 +66,35 @@ export function usageFromEvent(event) {
     outputTokens: Number(u.output_tokens) || 0,
     reasoningOutputTokens: Number(u.reasoning_output_tokens) || 0,
   };
+}
+
+/**
+ * How to start Codex. On Windows, npm installs it as a codex.cmd shim, which
+ * spawn() cannot run without a shell, so the shim's JavaScript entry is run with
+ * this Node instead. A native codex.exe is used directly. A shell is the last
+ * resort for other shims. Returns null when Codex is not on PATH.
+ */
+export function resolveCodexCommand({ platform = process.platform, env = process.env, exists = existsSync, nodePath = process.execPath } = {}) {
+  if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
+  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  for (const dir of dirs) {
+    const exe = path.win32.join(dir, 'codex.exe');
+    if (exists(exe)) return { command: exe, prefixArgs: [], shell: false };
+    const shim = path.win32.join(dir, 'codex.cmd');
+    if (exists(shim)) {
+      const entry = path.win32.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+      if (exists(entry)) return { command: nodePath, prefixArgs: [entry], shell: false };
+      return { command: shim, prefixArgs: [], shell: true };
+    }
+  }
+  return null;
+}
+
+/** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
+export function quoteWindowsArg(arg) {
+  if (/^[A-Za-z0-9_\-.:\\/=,@+]+$/.test(arg)) return arg;
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 }
 
 export async function getCodexLoginStatus() {
@@ -141,12 +171,29 @@ function describeFailure(lastError, stderr) {
   return `Codex exited with an error${message ? `: ${message}` : '.'}`;
 }
 
+// On Windows, killing the wrapper process would leave the native Codex
+// process running, so the whole tree is ended.
+function stopTree(child) {
+  if (process.platform === 'win32' && child.pid) {
+    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+  } else {
+    child.kill('SIGTERM');
+  }
+}
+
 function runCodex(args, { cwd, input, inherit = false, timeoutMs = 0, onLine } = {}) {
   const env = { ...process.env };
   for (const key of STRIPPED_ENV) delete env[key];
 
+  const resolved = resolveCodexCommand({ env });
+  if (!resolved) return Promise.reject(new AgentError(NOT_INSTALLED));
+  const fullArgs = [...resolved.prefixArgs, ...args];
+  const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true };
+
   return new Promise((resolve, reject) => {
-    const child = spawn(COMMAND, args, { cwd, env, stdio: inherit ? 'inherit' : 'pipe' });
+    const child = resolved.shell
+      ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
+      : spawn(resolved.command, fullArgs, options);
     let stdout = '';
     let stderr = '';
     let pending = '';
@@ -158,7 +205,7 @@ function runCodex(args, { cwd, input, inherit = false, timeoutMs = 0, onLine } =
       settled = true;
       clearTimeout(timer);
       if (error) {
-        child.kill('SIGTERM');
+        stopTree(child);
         reject(error);
       } else {
         resolve(value);

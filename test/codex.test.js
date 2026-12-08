@@ -1,6 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentError, codexExecArgs, inspectCodexEvent, usageFromEvent } from '../src/agents/codex.js';
+import { AgentError, codexExecArgs, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
+
+test('runs codex directly outside Windows', () => {
+  assert.deepEqual(resolveCodexCommand({ platform: 'darwin', env: {}, exists: () => false }), { command: 'codex', prefixArgs: [], shell: false });
+});
+
+test('on Windows, runs the npm shim entry with Node, prefers codex.exe, and falls back to a shell', () => {
+  const resolve = (files, Path = 'C:\\bin;"C:\\Users\\A B\\AppData\\Roaming\\npm"') =>
+    resolveCodexCommand({ platform: 'win32', env: { Path }, exists: (file) => files.includes(file), nodePath: 'C:\\node\\node.exe' });
+  const npmDir = 'C:\\Users\\A B\\AppData\\Roaming\\npm';
+  const entry = `${npmDir}\\node_modules\\@openai\\codex\\bin\\codex.js`;
+
+  assert.deepEqual(resolve([`${npmDir}\\codex.cmd`, entry]), { command: 'C:\\node\\node.exe', prefixArgs: [entry], shell: false });
+  assert.deepEqual(resolve(['C:\\bin\\codex.exe', `${npmDir}\\codex.cmd`, entry]), { command: 'C:\\bin\\codex.exe', prefixArgs: [], shell: false });
+  assert.deepEqual(resolve([`${npmDir}\\codex.cmd`]), { command: `${npmDir}\\codex.cmd`, prefixArgs: [], shell: true });
+  assert.equal(resolve([]), null);
+});
+
+test('quotes arguments for a Windows command line', () => {
+  assert.equal(quoteWindowsArg('--sandbox'), '--sandbox');
+  assert.equal(quoteWindowsArg('C:\\Temp\\x\\schema.json'), 'C:\\Temp\\x\\schema.json');
+  assert.equal(quoteWindowsArg('web_search="disabled"'), '"web_search=\\"disabled\\""');
+  assert.equal(quoteWindowsArg('C:\\Users\\A B\\'), '"C:\\Users\\A B\\\\"');
+});
 
 test('runs Codex without shell, web search, plugins, or Git, in a read-only sandbox', () => {
   const args = codexExecArgs({ workDir: '/w', schemaFile: '/s.json', outputFile: '/o.json' });
