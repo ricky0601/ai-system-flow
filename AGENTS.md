@@ -53,12 +53,15 @@ Do not weaken these without an explicit decision recorded in the commit message.
   reads credentials. For Codex, ChatGPT login is required; for Claude Code, a Claude subscription
   login. API-key and provider variables are stripped from the environment so runs never bill an
   API key.
-- **Agent sandbox**: the agent runs in an empty temporary folder with a read-only sandbox and its
-  tools disabled; the prompt is its only view of the project, sent on stdin. Any tool-call event
-  aborts the run (`ALLOWED_ITEM_TYPES` in `src/agents/codex.js`). Claude Code runs with `--safe-mode`
-  and no tools except the structured-output one; a session that starts with any other tool, MCP
-  server, plugin, hook, or an API key is aborted (`inspectClaudeEvent` in `src/agents/claude.js`).
-  Never use `--bare`: it ignores the subscription login.
+- **Agent sandbox**: every agent runs in an empty temporary folder; the prompt is its only view of
+  the project, sent on stdin.
+  - Codex runs in a read-only sandbox with its tools disabled. Any tool-call event aborts the run
+    (`ALLOWED_ITEM_TYPES` in `src/agents/codex.js`).
+  - Claude Code has no read-only sandbox; it runs with `--safe-mode` and no tools except the
+    structured-output one. A session that starts with any other tool, MCP server, skill, command,
+    non-built-in plugin, hook, or an API key is aborted, and so is any event the checks cannot
+    inspect (`inspectClaudeEvent` in `src/agents/claude.js`). Never use `--bare`: it ignores the
+    subscription login.
 - **Evidence**: only facts whose quote exists at the cited line (±3 lines) reach synthesis. The UI
   labels connections "Cited in code" or "Inferred"; never present an inference as cited.
 - **Local server**: binds to `127.0.0.1` only, rejects foreign `Host` headers, and sends the CSP in

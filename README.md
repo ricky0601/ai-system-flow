@@ -34,7 +34,7 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 
 ## Time and usage
 
-Analysis runs on your own subscription (ChatGPT through Codex, or Claude through Claude Code), so it counts toward that plan's usage. Switching agents analyzes everything again: cached results are kept per agent. As a reference point, with Codex, a 206-file React project (1.3 MB of text):
+Analysis runs on your own subscription (ChatGPT through Codex, or Claude through Claude Code), so it counts toward that plan's usage. Switching agents analyzes everything again: cached results are kept per agent. The first run after upgrading from a version without Claude Code support also analyzes everything again, because cached results are now stored per agent and model. As a reference point, with Codex, a 206-file React project (1.3 MB of text):
 
 | Run | Time | Agent calls | Input tokens |
 |---|---|---|---|
@@ -66,7 +66,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - The web view's **Coverage** tab lists every analyzed file and every skipped path with the reason.
 - File contents are sent to the configured agent: Codex processes them in OpenAI's cloud under your ChatGPT account, Claude Code in Anthropic's cloud under your Claude subscription. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official agent CLI. API-key variables are removed from the agent's environment, and an API-key or cloud-provider login is refused, so runs never bill an API key. The web view is served only on `127.0.0.1`.
 - Codex runs with shell, web search, plugins, and user config disabled, in an empty read-only working folder. The run is aborted if the model attempts any tool call.
-- Claude Code runs in safe mode in an empty working folder, with every tool, hook, MCP server, plugin, skill, `CLAUDE.md` file, and your user and project settings turned off; its only tool returns the structured answer. The run is aborted if the session starts with anything more, uses an API key, runs a hook, or the model attempts any other tool call.
+- Claude Code runs in safe mode in an empty working folder, with every tool, hook, MCP server, skill, `CLAUDE.md` file, and your user and project settings turned off, and no plugins except the ones built into Claude Code; its only tool returns the structured answer. There is no separate read-only file sandbox: with no tools, the model cannot touch files. The run is aborted if the session starts with anything more, uses an API key, runs a hook, prints output that cannot be checked, or the model attempts any other tool call.
 
 ## How analysis works
 
