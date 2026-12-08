@@ -3,10 +3,11 @@ import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { tempDir } from './helpers.js';
 
-const BIN = new URL('../bin/ai-system-flow.js', import.meta.url).pathname;
+const BIN = fileURLToPath(new URL('../bin/ai-system-flow.js', import.meta.url));
 const run = (args, cwd) => promisify(execFile)(process.execPath, [BIN, ...args], { cwd }).then(
   (result) => ({ code: 0, ...result }),
   (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),

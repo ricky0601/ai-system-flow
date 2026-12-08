@@ -76,7 +76,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 
 - Node.js 20 or later
 - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT
-- macOS or Linux. Tested on macOS; Windows is not supported yet.
+- macOS, Linux, or Windows. Tests run on all three in CI, including how Codex is started on Windows; full analyses have been run on macOS.
 
 ## Contributing
 
