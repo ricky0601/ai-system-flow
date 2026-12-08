@@ -84,6 +84,11 @@ test('on Windows, prefers claude.exe, runs the npm package binary directly, and 
   const entry = 'C:\\a\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
   assert.deepEqual(resolveClaudeCommand({ platform: 'win32', env, exists: only('C:\\a\\claude.cmd', entry) }), { command: entry, prefixArgs: [], shell: false });
   assert.deepEqual(resolveClaudeCommand({ platform: 'win32', env, exists: only('C:\\a\\claude.cmd') }), { command: 'C:\\a\\claude.cmd', prefixArgs: [], shell: null });
+  assert.deepEqual(
+    resolveClaudeCommand({ platform: 'win32', env, exists: only('C:\\a\\claude.cmd', 'C:\\b\\claude.exe') }),
+    { command: 'C:\\b\\claude.exe', prefixArgs: [], shell: false },
+    'a stale wrapper earlier on PATH does not hide a native install',
+  );
   assert.equal(resolveClaudeCommand({ platform: 'win32', env, exists: only() }), null);
 });
 
