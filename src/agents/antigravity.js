@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -124,16 +124,23 @@ export function usageFromAntigravityResult(result) {
 
 /**
  * How to start agy. Its installer puts a native agy.exe in
- * %LOCALAPPDATA%\agy\bin; only an agy.exe in an absolute PATH folder is run,
- * never through a shell.
+ * %LOCALAPPDATA%\agy\bin; only an agy.exe file in a fully qualified PATH
+ * folder is run, never through a shell.
  */
-export function resolveAntigravityCommand({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
+export function resolveAntigravityCommand({ platform = process.platform, env = process.env, stat = statSync } = {}) {
   if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
-  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter((dir) => path.win32.isAbsolute(dir));
-  for (const dir of dirs) {
+  const dirs = String((pathKey && env[pathKey]) ?? '').split(';');
+  for (const entry of dirs) {
+    const dir = entry.trim().replace(/^"(.*)"$/, '$1');
+    // Windows treats \tools as absolute, but it depends on the current drive.
+    if (!path.win32.isAbsolute(dir) || path.win32.parse(dir).root.length <= 1) continue;
     const exe = path.win32.join(dir, 'agy.exe');
-    if (exists(exe)) return { command: exe, prefixArgs: [], shell: false };
+    try {
+      if (stat(exe, { throwIfNoEntry: false })?.isFile()) return { command: exe, prefixArgs: [], shell: false };
+    } catch {
+      // An inaccessible PATH entry should not mask a later executable.
+    }
   }
   return null;
 }

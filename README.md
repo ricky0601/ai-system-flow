@@ -90,7 +90,7 @@ On macOS and Linux, timing out or interrupting a non-interactive agent run stops
 - One agent CLI:
   - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT, or
   - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated, or
-  - [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) signed in with a personal Google account. Tested with 1.5.27. Its installer adds its folder to `PATH` in your shell profile.
+  - [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) signed in with a personal Google account. Tested with 1.5.27. Its installer adds its folder to `PATH` in your shell profile. On Windows, use a drive-qualified or UNC `PATH` entry containing the native `agy.exe`.
 - macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex and with Claude Code.
 
 ## Contributing

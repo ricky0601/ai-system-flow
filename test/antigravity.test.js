@@ -105,13 +105,20 @@ test('reads token usage from the result, adding the cached input agy leaves out 
   assert.equal(usageFromAntigravityResult({}), null);
 });
 
-test('on Windows, runs only an agy.exe from an absolute PATH folder', () => {
-  const env = { Path: 'C:\\a;C:\\b' };
-  const only = (...files) => (file) => files.includes(file);
+test('on Windows, runs only an agy.exe file from a fully qualified PATH folder', () => {
+  const win = (Path, files) => resolveAntigravityCommand({
+    platform: 'win32', env: { Path }, stat: (file) => files.get(file),
+  });
+  const regular = { isFile: () => true };
+  const directory = { isFile: () => false };
   assert.deepEqual(resolveAntigravityCommand({ platform: 'darwin' }), { command: 'agy', prefixArgs: [], shell: false });
-  assert.deepEqual(resolveAntigravityCommand({ platform: 'win32', env, exists: only('C:\\b\\agy.exe') }), { command: 'C:\\b\\agy.exe', prefixArgs: [], shell: false });
-  assert.equal(resolveAntigravityCommand({ platform: 'win32', env, exists: only('C:\\a\\agy.cmd') }), null, 'wrappers are never run');
-  assert.equal(resolveAntigravityCommand({ platform: 'win32', env: { Path: 'bin;.\\tools' }, exists: () => true }), null, 'relative PATH entries are skipped');
+  const exe = 'C:\\Program Files\\agy\\agy.exe';
+  const files = new Map([['C:\\a\\agy.exe', directory], [exe, regular]]);
+  assert.deepEqual(win('C:\\a;"C:\\Program Files\\agy"', files), { command: exe, prefixArgs: [], shell: false });
+  assert.equal(win('C:\\a', new Map([['C:\\a\\agy.cmd', regular]])), null, 'wrappers are never run');
+  assert.equal(win('bin;.\\tools;D:bin;\\tools;/tools', new Map([['\\tools\\agy.exe', regular]])), null, 'relative and drive-rooted entries are skipped');
+  const unc = '\\\\server\\share\\agy.exe';
+  assert.equal(win('\\\\server\\share', new Map([[unc, regular]])).command, unc, 'UNC folders are fully qualified');
 });
 
 test('checks Google sign-in with the dedicated JSON quota command in an empty folder', async () => {
