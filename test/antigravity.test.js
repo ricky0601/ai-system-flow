@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
-  requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
+  loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
 } from '../src/agents/antigravity.js';
 import { tempDir } from './helpers.js';
 
@@ -43,6 +43,9 @@ test('runs agy with stream-json on stdin, the schema, locked session settings, a
   assert.equal(settings.toolPermission, 'strict');
   assert.equal(settings.modelProvider, '', 'an API-key provider in the user settings is ignored');
   assert.equal(settings.useG1Credits, false, 'paid AI credits are never used');
+  assert.equal(settings.allowNonWorkspaceAccess, false);
+  assert.equal(settings.enableTerminalSandbox, true);
+  assert.equal(settings.disableSlashCommands, true);
   for (const action of ['read_file', 'write_file', 'command', 'mcp', 'read_url', 'execute_url', 'download_url']) {
     assert.ok(settings.permissions.deny.includes(`${action}(*)`), action);
   }
@@ -78,6 +81,8 @@ test('stops the run when the session is not locked or does more than answer', ()
     [step({ step_type: 'subagent', subagent_info: {} }), state, /disallowed action \(subagent\)/],
     [step({ step_type: 'system_message' }), state, /disallowed action \(system_message\)/],
     [step({ step_type: 'agent_response', tool_info: { name: 'x' } }), state, /disallowed action \(agent_response\)/],
+    [step({ step_type: 'agent_response', subagent_info: { subagents: [] } }), state, /disallowed action \(agent_response\)/],
+    [step({ step_type: 'subagent', state: 'ACTIVE', subagent_info: { subagents: [{ type_name: 'self' }] } }), state, /disallowed action \(subagent\)/],
     [{ event: 'step_update' }, state, /disallowed action \(unknown step\)/],
     [step({ step_type: 'user_input' }), {}, /did not report its session setup/],
     [{ event: 'assistant' }, state, /event that cannot be checked \(assistant\)/],
@@ -91,10 +96,11 @@ test('stops the run when the session is not locked or does more than answer', ()
   assert.throws(() => inspectAntigravityEvent({ event: 'result', result: { status: 'SUCCESS' } }, state, SCHEMA), /more than one result/);
 });
 
-test('reads token usage from the result, with cached input and thinking as parts of input and output', () => {
+test('reads token usage from the result, adding the cached input agy leaves out of input_tokens', () => {
+  // From agy's documented two-turn example: input_tokens excludes cache_read_tokens.
   assert.deepEqual(
-    usageFromAntigravityResult({ usage: { input_tokens: 10, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 3, total_tokens: 14 } }),
-    { inputTokens: 10, cachedInputTokens: 3, outputTokens: 4, reasoningOutputTokens: 1 },
+    usageFromAntigravityResult({ usage: { input_tokens: 278, output_tokens: 4, thinking_tokens: 0, cache_read_tokens: 30214, total_tokens: 282 } }),
+    { inputTokens: 30492, cachedInputTokens: 30214, outputTokens: 4, reasoningOutputTokens: 0 },
   );
   assert.equal(usageFromAntigravityResult({}), null);
 });
@@ -108,7 +114,9 @@ test('on Windows, runs only an agy.exe from an absolute PATH folder', () => {
   assert.equal(resolveAntigravityCommand({ platform: 'win32', env: { Path: 'bin;.\\tools' }, exists: () => true }), null, 'relative PATH entries are skipped');
 });
 
-test('accepts only a signed-in Google account, checked with API-key providers turned off', async () => {
+test('accepts only a signed-in Google account, checked in an empty folder with API-key providers and slash-command settings overridden', async () => {
+  // The fake refuses the check unless it runs in an empty folder with JSON
+  // output, modelProvider "", and disableSlashCommands false.
   const status = await getAntigravityLoginStatus({ command });
   assert.deepEqual(status, { loggedIn: true, method: 'google' });
   await withEnv({ FAKE_AGY_LOGIN: 'none' }, async () => {
@@ -118,11 +126,23 @@ test('accepts only a signed-in Google account, checked with API-key providers tu
   await requireAntigravityLogin({ command });
 });
 
+test('stops a hung login check instead of waiting forever', async () => {
+  const pidFile = path.join(await tempDir(), 'status.pid');
+  await withEnv({ FAKE_AGY_HANG: pidFile }, () => assert.rejects(getAntigravityLoginStatus({ command, timeoutMs: 1000 }), /did not finish/))();
+  assert.ok(existsSync(pidFile), 'the check was started');
+});
+
+test('signs in interactively from an empty folder with the API-key provider overridden', async () => {
+  // The fake refuses a sign-in that keeps a saved Gemini provider or runs in the project folder.
+  await loginAntigravity({ command });
+});
+
 test('sends the prompt on stdin without API keys and returns the checked structured output', withEnv({ GEMINI_API_KEY: 'secret', AGY_ADC_AUTH: 'true', GOOGLE_CLOUD_PROJECT: 'p', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
   const prompt = 'Line one\n"quoted" & <tag> | 100% 한국어\n@Component @/etc/hosts\n/help';
   const { output, usage } = await createAntigravityRunner({ command })({ prompt, schema: SCHEMA });
   assert.deepEqual(JSON.parse(output.input), { event: 'user', message: { content: prompt } });
   assert.deepEqual(output.args, antigravityArgs({ schema: SCHEMA }));
+  assert.equal(output.cwdEntries, 0, 'agy runs in an empty folder');
   assert.deepEqual(output.env, { geminiApiKey: null, adc: null, googleCloudProject: null, gateway: null, autoUpdateOff: 'true' });
   assert.deepEqual(usage, { inputTokens: 10, cachedInputTokens: 3, outputTokens: 4, reasoningOutputTokens: 1 });
 }));
@@ -139,6 +159,9 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     ['invalid', /does not match the expected format \(\$: missing "input"\)/],
     ['quota', /usage limit reached/],
     ['badmodel', /exited with an error: invalid model selection/],
+    ['noresult', /exited with an error/],
+    ['exiterror', /exited with an error/],
+    ['nostructured', /finished without a structured response/],
   ]) {
     await withEnv({ FAKE_AGY_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: SCHEMA }), pattern, mode))();
   }

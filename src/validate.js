@@ -14,24 +14,34 @@ const TYPES = {
   boolean: (value) => typeof value === 'boolean',
 };
 
-/** Returns the first problem as "<path>: <reason>", or null when value matches schema. */
-export function schemaProblem(schema, value, at = '$') {
+// The whole schema is checked before any value, so an unsupported part fails
+// every time instead of only when an answer happens to reach it.
+function definitionProblem(schema, at) {
   if (!isObject(schema)) return `${at}: the schema is not an object`;
   for (const key of Object.keys(schema)) {
     if (!KEYWORDS.has(key)) return `${at}: unsupported schema keyword "${key}"`;
   }
+  if (schema.type !== undefined && !Object.hasOwn(TYPES, schema.type)) return `${at}: unsupported schema type "${schema.type}"`;
   if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
     return `${at}: unsupported schema for additionalProperties`;
   }
-  if (schema.type !== undefined) {
-    const matches = TYPES[schema.type];
-    if (!matches) return `${at}: unsupported schema type "${schema.type}"`;
-    if (!matches(value)) return `${at}: expected ${schema.type}`;
+  if (schema.items !== undefined) {
+    const problem = definitionProblem(schema.items, `${at}[]`);
+    if (problem) return problem;
   }
+  for (const [key, child] of Object.entries(schema.properties ?? {})) {
+    const problem = definitionProblem(child, `${at}.${key}`);
+    if (problem) return problem;
+  }
+  return null;
+}
+
+function valueProblem(schema, value, at) {
+  if (schema.type !== undefined && !TYPES[schema.type](value)) return `${at}: expected ${schema.type}`;
   if (schema.enum !== undefined && !schema.enum.includes(value)) return `${at}: not one of the allowed values`;
   if (Array.isArray(value) && schema.items !== undefined) {
     for (let i = 0; i < value.length; i += 1) {
-      const problem = schemaProblem(schema.items, value[i], `${at}[${i}]`);
+      const problem = valueProblem(schema.items, value[i], `${at}[${i}]`);
       if (problem) return problem;
     }
   }
@@ -42,7 +52,7 @@ export function schemaProblem(schema, value, at = '$') {
     }
     for (const [key, item] of Object.entries(value)) {
       if (Object.hasOwn(properties, key)) {
-        const problem = schemaProblem(properties[key], item, `${at}.${key}`);
+        const problem = valueProblem(properties[key], item, `${at}.${key}`);
         if (problem) return problem;
       } else if (schema.additionalProperties === false) {
         return `${at}: unexpected "${key}"`;
@@ -50,4 +60,9 @@ export function schemaProblem(schema, value, at = '$') {
     }
   }
   return null;
+}
+
+/** Returns the first problem as "<path>: <reason>", or null when value matches schema. */
+export function schemaProblem(schema, value) {
+  return definitionProblem(schema, '$') ?? valueProblem(schema, value, '$');
 }
