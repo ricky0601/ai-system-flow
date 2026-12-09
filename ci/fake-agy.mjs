@@ -14,6 +14,9 @@ const signInFile = process.env.FAKE_AGY_SIGN_IN_FILE;
 const signedIn = () => !signInFile || existsSync(signInFile);
 // Every launch must happen in an empty folder, never in the analyzed project.
 const emptyFolder = () => readdirSync('.').length === 0;
+// Every launch must arrive without API keys, cloud credentials, or a gateway, and with auto-update off.
+const leakedEnv = () => Object.keys(process.env).find((key) => /^(GEMINI_API_KEY$|AGY_ADC_AUTH$|GOOGLE_|AGY_LLM_GATEWAY_)/i.test(key))
+  ?? (process.env.AGY_CLI_DISABLE_AUTO_UPDATE === 'true' ? undefined : 'AGY_CLI_DISABLE_AUTO_UPDATE');
 // The smallest answer that matches a response schema, as a model could give it.
 const sample = (schema) => {
   if (schema.enum) return schema.enum[0];
@@ -33,6 +36,8 @@ if (args.includes('usage')) {
     refuse('status check must set the session policy before usage --json');
   } else if (!emptyFolder()) {
     refuse('status check outside an empty folder');
+  } else if (leakedEnv()) {
+    refuse(`status check with ${leakedEnv()} set`);
   } else if (process.env.FAKE_AGY_HANG) {
     writeFileSync(process.env.FAKE_AGY_HANG, String(process.pid));
     setInterval(() => {}, 1000);
@@ -62,16 +67,17 @@ if (args.includes('usage')) {
   // Interactive sign-in: a saved API-key provider would stop agy at startup.
   if (settings().modelProvider !== '') refuse('interactive sign-in without the provider override');
   else if (!emptyFolder()) refuse('interactive sign-in outside an empty folder');
+  else if (leakedEnv()) refuse(`interactive sign-in with ${leakedEnv()} set`);
   else if (process.env.FAKE_AGY_LOGIN === 'fail') process.exitCode = 1;
   else if (process.env.FAKE_AGY_HANG) {
+    // A stubborn sign-in keeps running after SIGINT and SIGTERM.
+    if (process.env.FAKE_AGY_STUBBORN) for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});
     writeFileSync(process.env.FAKE_AGY_HANG, process.cwd());
     setInterval(() => {}, 1000);
   }
   else if (signInFile && process.env.FAKE_AGY_LOGIN !== 'none') writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
-    // A stubborn sign-in keeps running after SIGINT and SIGTERM.
-    if (process.env.FAKE_AGY_STUBBORN) for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});
 } else if (!signedIn()) {
   refuse('analysis started without a signed-in account');
 } else if (process.env.FAKE_AGY_HANG) {
@@ -89,12 +95,6 @@ if (args.includes('usage')) {
       process.exitCode = 1;
       return;
     }
-    if (mode === 'garbage') process.stdout.write('not json\n');
-    const session = settings();
-    print({
-      event: 'init',
-      conversation_id: id,
-      init: {
     if (mode === 'objecterror') {
       // An error that is not text; the diagnostic falls back to stderr.
       process.stderr.write('backend unavailable\n');
@@ -102,6 +102,12 @@ if (args.includes('usage')) {
       process.exitCode = 1;
       return;
     }
+    if (mode === 'garbage') process.stdout.write('not json\n');
+    const session = settings();
+    print({
+      event: 'init',
+      conversation_id: id,
+      init: {
         cwd: process.cwd(),
         tools: ['ask_permission', 'run_command', 'view_file', 'search_web'],
         permission_mode: mode === 'unlocked' ? 'request-review' : session.toolPermission,
