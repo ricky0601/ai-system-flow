@@ -89,7 +89,10 @@ Do not weaken these without an explicit decision recorded in the commit message.
 
 ## Cross-platform
 
-macOS, Linux and Windows are supported; CI runs the tests on all three with Node 20 and 22.
+macOS, Linux and Windows are supported. CI runs the tests on Linux and Windows with Node 20 and
+22; macOS is out of CI while GitHub-hosted macOS runners are unreliable, so run `npm test` on a
+Mac for changes that could behave differently there, and add `macos-latest` back to
+`.github/workflows/test.yml` once the runners are stable.
 
 - Relative project paths are always `/`-joined strings; use `path` only for real filesystem paths.
 - Convert module URLs with `fileURLToPath`, never `URL.pathname`.

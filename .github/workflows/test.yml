@@ -14,7 +14,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS is left out while GitHub-hosted macOS arm64 runners are short of
+        # capacity (jobs wait 15 minutes and are cancelled unassigned). Add
+        # macos-latest back once they are reliable again.
+        os: [ubuntu-latest, windows-latest]
         node: [20, 22]
     runs-on: ${{ matrix.os }}
     steps:

@@ -60,6 +60,17 @@ test('refuses include paths that go through symlinks or into .git', async () => 
   await assert.rejects(scanProject(root, validateConfig({ include: ['.git'] })), /Git metadata/);
 });
 
+test('reads a project whose own path goes through a symlink', async () => {
+  // On macOS the temp folder already sits behind /var -> /private/var; this
+  // makes the same case explicit so it is covered on every platform.
+  const root = await tempDir();
+  await writeTree(root, { 'src/app.js': 'export const a = 1;' });
+  const link = path.join(await tempDir(), 'project');
+  await symlink(root, link);
+  const scan = await scanProject(link, validateConfig({ include: ['.', 'src'] }));
+  assert.deepEqual(scan.files.map((file) => file.path), ['src/app.js']);
+});
+
 test('stops reading at the total byte limit', async () => {
   const root = await tempDir();
   await writeTree(root, { 'a.js': 'a'.repeat(60), 'b.js': 'b'.repeat(60) });
