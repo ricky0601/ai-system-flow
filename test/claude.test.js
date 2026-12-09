@@ -109,6 +109,7 @@ test('on Windows, prefers claude.exe, runs the npm package binary directly, and 
     { command: 'C:\\b\\claude.exe', prefixArgs: [], shell: false },
     'a stale wrapper earlier on PATH does not hide a native install',
   );
+  assert.equal(resolveClaudeCommand({ platform: 'win32', env: { Path: 'bin;.\\tools' }, exists: () => true }), null, 'relative PATH entries are skipped');
   assert.equal(resolveClaudeCommand({ platform: 'win32', env, exists: only() }), null);
 });
 
