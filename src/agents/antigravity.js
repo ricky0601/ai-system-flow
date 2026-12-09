@@ -71,12 +71,18 @@ export function antigravityEnv(base = process.env) {
 /**
  * Checks one stream-json event against what a locked, answer-only session
  * prints. Throws on anything else: an unknown event, a setup that is not the
- * locked one or not reported, a tool or subagent step, or a second result.
+ * locked one or not reported, a tool or subagent step, a result that is not an
+ * object, or anything after the result.
  */
 export function inspectAntigravityEvent(event, state, schema) {
   const type = event?.event;
   if (!EVENTS.has(type)) {
     throw new AgentError(`${LABEL} printed an event that cannot be checked (${typeof type === 'string' ? type : 'no type'}). The analysis was stopped.`);
+  }
+  if (state.resultSeen) {
+    throw new AgentError(type === 'result'
+      ? `${LABEL} reported more than one result. The analysis was stopped.`
+      : `${LABEL} printed an event after its result. The analysis was stopped.`);
   }
   if (type === 'init') {
     if (state.initialized) throw new AgentError(`${LABEL} reported its session setup twice. The analysis was stopped.`);
@@ -99,8 +105,12 @@ export function inspectAntigravityEvent(event, state, schema) {
     return;
   }
   // An error result can come before the setup, for example for an unknown model.
-  if (state.result) throw new AgentError(`${LABEL} reported more than one result. The analysis was stopped.`);
-  state.result = event.result ?? {};
+  state.resultSeen = true;
+  const result = event.result;
+  if (result === null || typeof result !== 'object' || Array.isArray(result)) {
+    throw new AgentError(`${LABEL} reported a result that cannot be checked. The analysis was stopped.`);
+  }
+  state.result = result;
   if (!state.initialized && state.result.status === 'SUCCESS') {
     throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
   }
@@ -113,12 +123,14 @@ export function inspectAntigravityEvent(event, state, schema) {
 export function usageFromAntigravityResult(result) {
   const u = result?.usage;
   if (!u) return null;
-  const cached = Number(u.cache_read_tokens) || 0;
+  // Counts that are not plain token numbers are left out instead of failing a checked answer.
+  const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
+  const cached = count(u.cache_read_tokens);
   return {
-    inputTokens: (Number(u.input_tokens) || 0) + cached,
+    inputTokens: count(u.input_tokens) + cached,
     cachedInputTokens: cached,
-    outputTokens: Number(u.output_tokens) || 0,
-    reasoningOutputTokens: Number(u.thinking_tokens) || 0,
+    outputTokens: count(u.output_tokens),
+    reasoningOutputTokens: count(u.thinking_tokens),
   };
 }
 

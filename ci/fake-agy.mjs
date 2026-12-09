@@ -14,6 +14,12 @@ const signInFile = process.env.FAKE_AGY_SIGN_IN_FILE;
 const signedIn = () => !signInFile || existsSync(signInFile);
 // Every launch must happen in an empty folder, never in the analyzed project.
 const emptyFolder = () => readdirSync('.').length === 0;
+// The smallest answer that matches a response schema, as a model could give it.
+const sample = (schema) => {
+  if (schema.enum) return schema.enum[0];
+  if (schema.type === 'object') return Object.fromEntries((schema.required ?? []).map((key) => [key, sample(schema.properties[key])]));
+  return { array: [], string: '', integer: 0, number: 0, boolean: false }[schema.type] ?? null;
+};
 const refuse = (reason) => {
   process.stderr.write(`fake agy refused: ${reason}\n`);
   process.exitCode = 3;
@@ -35,16 +41,32 @@ if (args.includes('usage')) {
     process.exitCode = 1;
   } else if (login === 'unreadable') {
     process.stdout.write('not JSON\n');
+  } else if (login === 'none-json') {
+    print({ conversation_id: '', status: 'ERROR', error: 'Please sign in to view account usage.', num_turns: 0 });
+    process.exitCode = 1;
   } else if (login === 'none' || !signedIn()) {
     process.stderr.write('Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n');
     process.exitCode = 1;
   } else {
-    print({ conversation_id: '', status: 'SUCCESS', response: 'Gemini Models\tWeekly Limit Remaining\t100%\n', num_turns: login === 'model-turn' ? 1 : 0, command: { name: 'usage', data: { groups: [] } } });
+    // Each FAKE_AGY_LOGIN variant breaks one field of an otherwise signed-in report.
+    print({
+      conversation_id: '',
+      status: login === 'not-success' ? 'ERROR' : 'SUCCESS',
+      response: 'Gemini Models\tWeekly Limit Remaining\t100%\n',
+      num_turns: login === 'model-turn' ? 1 : 0,
+      command: { name: login === 'other-command' ? 'models' : 'usage', data: { groups: [] } },
+    });
+    if (login === 'exit-error') process.exitCode = 1;
   }
 } else if (!args.includes('--input-format') && !args.includes('-p')) {
   // Interactive sign-in: a saved API-key provider would stop agy at startup.
   if (settings().modelProvider !== '') refuse('interactive sign-in without the provider override');
   else if (!emptyFolder()) refuse('interactive sign-in outside an empty folder');
+  else if (process.env.FAKE_AGY_LOGIN === 'fail') process.exitCode = 1;
+  else if (process.env.FAKE_AGY_HANG) {
+    writeFileSync(process.env.FAKE_AGY_HANG, process.cwd());
+    setInterval(() => {}, 1000);
+  }
   else if (signInFile && process.env.FAKE_AGY_LOGIN !== 'none') writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
@@ -90,7 +112,9 @@ if (args.includes('usage')) {
       process.exitCode = 1;
       return;
     }
-    const output = mode === 'invalid'
+    const output = mode === 'analysis'
+      ? sample(schema)
+      : mode === 'invalid'
       ? { args, unexpected: true }
       : {
         args,
@@ -110,8 +134,11 @@ if (args.includes('usage')) {
     if (mode === 'noresult') return;
     const result = { conversation_id: id, status: 'SUCCESS', response: JSON.stringify(output), num_turns: 1, structured_output: output, json_schema: schema, usage };
     if (mode === 'nostructured') delete result.structured_output;
+    if (mode === 'badusage') result.usage = { ...usage, input_tokens: { toString: null }, output_tokens: -1 };
+    if (mode === 'falsyresult') print({ event: 'result', result: false });
     print({ event: 'result', result });
     if (mode === 'tworesults') print({ event: 'result', result });
+    if (mode === 'afterresult') step({ step_index: 3, state: 'DONE', step_type: 'finish' });
     if (mode === 'exiterror') process.exitCode = 1;
   });
 }
