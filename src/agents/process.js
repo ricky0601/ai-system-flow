@@ -67,6 +67,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let interrupted = null;
     let forceTimer = null;
 
+    const forceStop = () => (process.platform === 'win32' ? stopTree(child) : child.kill('SIGKILL'));
     const onSignal = (signal) => {
       if (grouped) return finish(new AgentInterruptedError(signal));
       // An attached agent. The signal may have reached only ai-system-flow, so
@@ -125,7 +126,8 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       });
     };
     const emitLine = (line) => {
-      if (!onLine || !line.trim()) return;
+      // Once the run has failed, nothing more of its output is checked.
+      if (settled || !onLine || !line.trim()) return;
       try {
         onLine(line);
       } catch (error) {
@@ -168,10 +170,10 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     child.on('close', (code) => {
       closed = true;
       release();
-      emitLine(pending);
-      finish(null, { code, stdout, stderr });
       clearTimeout(forceTimer);
       if (interrupted) return finish(new AgentInterruptedError(interrupted));
+      emitLine(pending);
+      finish(null, { code, stdout, stderr });
     });
   });
 }
