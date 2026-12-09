@@ -156,7 +156,9 @@ export function usageFromClaudeResult(result) {
 export function resolveClaudeCommand({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
   if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
-  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+  // Relative entries are skipped: they would resolve against whichever folder
+  // the command runs in, which is not the folder that was checked here.
+  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter((dir) => path.win32.isAbsolute(dir));
   let refused = null;
   for (const dir of dirs) {
     const exe = path.win32.join(dir, 'claude.exe');

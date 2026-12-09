@@ -74,7 +74,8 @@ console.log('ok - claude arguments');
 const claudeDir = path.join(base, 'claude shim');
 await mkdir(claudeDir);
 await writeFile(path.join(claudeDir, 'claude.cmd'), '@echo off\r\nexit /b 9\r\n');
-process.env.PATH = `${claudeDir};${originalPath}`;
+// Only the shim folder: a Claude Code installed on the machine would rightly be preferred.
+process.env.PATH = claudeDir;
 assert.equal(resolveClaudeCommand().shell, null, 'claude: plain shim is refused');
 await assert.rejects(getClaudeLoginStatus(), /claude\.cmd wrapper/);
 process.env.PATH = originalPath;
