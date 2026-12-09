@@ -63,6 +63,21 @@ for (const [mode, expectedError] of failures) {
   });
 }
 
+test('stops checking output once a line was rejected', async () => {
+  const lines = [];
+  await assert.rejects(runAgentProcess({
+    resolved: { command: process.execPath, prefixArgs: [], shell: false },
+    args: ['-e', "process.stdout.write('first\\nsecond\\nthird'); setTimeout(() => {}, 10_000);"],
+    label: 'Test agent',
+    timeoutMs: 5000,
+    onLine(line) {
+      lines.push(line);
+      throw new Error('Rejected test output');
+    },
+  }), /Rejected test output/);
+  assert.deepEqual(lines, ['first']);
+});
+
 // The worker leaves the agent's process group but keeps the shared pipes open.
 const escaped = `
   const worker = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, String(process.pid)], { stdio: 'inherit', detached: true });
