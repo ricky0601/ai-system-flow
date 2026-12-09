@@ -3,13 +3,15 @@ name: publish
 # Publishes to npm when a version tag is pushed (npm version patch && git push --follow-tags).
 # Authentication is npm trusted publishing (OIDC): no npm token is stored, and
 # provenance is attached automatically because the repository is public.
+# Every npm version gets a GitHub release: a draft is created before npm publish
+# and made public only after it succeeds, so neither exists without the other.
 on:
   push:
     tags:
       - 'v*'
 
 permissions:
-  contents: read
+  contents: write # create the GitHub release
   id-token: write
 
 concurrency:
@@ -36,4 +38,20 @@ jobs:
             exit 1
           fi
       - run: npm test
+      - name: Create a draft GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "Release $GITHUB_REF_NAME already exists; keeping it."
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+              --title "ai-system-flow ${GITHUB_REF_NAME#v}"
+          fi
       - run: npm publish
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest

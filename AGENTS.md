@@ -129,4 +129,7 @@ Mac for changes that could behave differently there, and add `macos-latest` back
 - Release: `npm version patch|minor` then `git push --follow-tags`. The `publish` workflow
   (`.github/workflows/publish.yaml`) checks that the tag matches `package.json`, runs the tests,
   and publishes with npm trusted publishing and provenance. Do not run `npm publish` locally.
+- Every npm version has a GitHub release with the same tag. The `publish` workflow creates it as
+  a draft with generated notes before `npm publish` and makes it public once publishing
+  succeeds. Edit the notes afterwards for user-facing highlights and upgrade notes.
 - User-visible changes update `README.md` in the same change.
