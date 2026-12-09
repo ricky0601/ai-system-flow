@@ -67,7 +67,7 @@ async function init({ cwd, out }) {
   out(`Created ${CONFIG_FILE}.`);
   out('Next steps:');
   out('  1. Edit "include" and "exclude" to choose which folders are read.');
-  out('  2. Set "agent" to "codex" or "claude", then run "ai-system-flow agent login".');
+  out('  2. Set "agent" to "codex", "claude", or "antigravity", then run "ai-system-flow agent login".');
   out('  3. Run "ai-system-flow start".');
   out(`Tip: add ${OUTPUT_DIR}/ to .gitignore.`);
   return 0;
