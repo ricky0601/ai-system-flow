@@ -78,6 +78,8 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 
 On macOS and Linux, timing out or interrupting a non-interactive agent run stops its local process group before cleanup.
 
+Ctrl+C during `agent login` cancels the sign-in. The signal is passed on to the agent. If the agent is still running 5 seconds later, or when Ctrl+C is pressed again, it is stopped. `agent login` then exits with status 130.
+
 1. Files are split into batches with line numbers.
 2. For each batch, the agent extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.
 3. ai-system-flow checks each citation against the file it sent. Facts whose quote does not exist at the cited line are discarded.

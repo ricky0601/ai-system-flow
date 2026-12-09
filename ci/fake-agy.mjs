@@ -70,6 +70,8 @@ if (args.includes('usage')) {
   else if (signInFile && process.env.FAKE_AGY_LOGIN !== 'none') writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
+    // A stubborn sign-in keeps running after SIGINT and SIGTERM.
+    if (process.env.FAKE_AGY_STUBBORN) for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});
 } else if (!signedIn()) {
   refuse('analysis started without a signed-in account');
 } else if (process.env.FAKE_AGY_HANG) {

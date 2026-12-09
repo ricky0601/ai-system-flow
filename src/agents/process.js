@@ -64,15 +64,18 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let closed = false;
     let timer = null;
     let listening = false;
+    let interrupted = null;
+    let forceTimer = null;
 
     const onSignal = (signal) => {
-      if (!grouped) {
-        // The terminal already sent Ctrl+C to the attached agent. Other signals
-        // are passed on, so it exits and its caller can clean up.
-        if (signal !== 'SIGINT') child.kill(signal);
-        return;
-      }
-      finish(new AgentInterruptedError(signal));
+      if (grouped) return finish(new AgentInterruptedError(signal));
+      // An attached agent. The signal may have reached only ai-system-flow, so
+      // it is passed on, and the run reports the interruption once the agent
+      // has exited. A second signal, or an agent that keeps running, is forced.
+      if (interrupted) return forceStop();
+      interrupted = signal;
+      forceTimer = setTimeout(forceStop, STOP_WAIT_MS);
+      child.kill(signal);
     };
     const release = () => {
       if (!listening) return;
@@ -167,6 +170,8 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       release();
       emitLine(pending);
       finish(null, { code, stdout, stderr });
+      clearTimeout(forceTimer);
+      if (interrupted) return finish(new AgentInterruptedError(interrupted));
     });
   });
 }
