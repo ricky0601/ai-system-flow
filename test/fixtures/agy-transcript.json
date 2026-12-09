@@ -1,0 +1,675 @@
+{
+  "agyVersion": "1.5.27",
+  "sent": {
+    "settings": {
+      "modelProvider": "",
+      "agentMode": "",
+      "toolPermission": "strict",
+      "allowNonWorkspaceAccess": false,
+      "useG1Credits": false,
+      "enableTerminalSandbox": true,
+      "disableSlashCommands": true,
+      "permissions": {
+        "deny": [
+          "read_file(*)",
+          "write_file(*)",
+          "command(*)",
+          "mcp(*)",
+          "read_url(*)",
+          "execute_url(*)",
+          "download_url(*)"
+        ]
+      }
+    },
+    "schema": {
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "entrypoint",
+                  "ui",
+                  "api",
+                  "service",
+                  "module",
+                  "worker",
+                  "job",
+                  "datastore",
+                  "queue",
+                  "external",
+                  "config",
+                  "infrastructure"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "kind",
+              "description",
+              "files"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "relations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "to": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "calls",
+                  "imports",
+                  "routes_to",
+                  "publishes",
+                  "subscribes",
+                  "reads",
+                  "writes",
+                  "triggers",
+                  "renders",
+                  "configures",
+                  "deploys"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "quote": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "line",
+                  "quote"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "kind",
+              "description",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "entrypoints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component": {
+                "type": "string"
+              },
+              "trigger": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string"
+                  },
+                  "line": {
+                    "type": "integer"
+                  },
+                  "quote": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "line",
+                  "quote"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "component",
+              "trigger",
+              "evidence"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "components",
+        "relations",
+        "entrypoints"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "events": [
+    {
+      "event": "init",
+      "conversation_id": "00000000-0000-0000-0000-000000000000",
+      "init": {
+        "cwd": "<empty temp folder>",
+        "tools": [
+          "ask_custom_permission",
+          "ask_permission",
+          "ask_question",
+          "browser_click_element",
+          "browser_drag_pixel_to_pixel",
+          "browser_get_dom",
+          "browser_get_network_request",
+          "browser_input",
+          "browser_list_network_requests",
+          "browser_mouse_down",
+          "browser_mouse_up",
+          "browser_move_mouse",
+          "browser_press_key",
+          "browser_refresh_page",
+          "browser_resize_window",
+          "browser_scroll",
+          "browser_scroll_dom",
+          "browser_select_option",
+          "browser_subagent",
+          "call_mcp_tool",
+          "capture_browser_console_logs",
+          "capture_browser_screenshot",
+          "click_browser_pixel",
+          "command_status",
+          "define_subagent",
+          "delete_knowledge",
+          "execute_browser_javascript",
+          "find_by_name",
+          "finish",
+          "generate_image",
+          "grep_search",
+          "invoke_subagent",
+          "list_browser_pages",
+          "list_dir",
+          "list_permissions",
+          "list_plugin_accounts",
+          "list_resources",
+          "manage_inbox",
+          "manage_subagents",
+          "manage_task",
+          "multi_replace_file_content",
+          "notebook_edit",
+          "notebook_execution",
+          "open_browser_url",
+          "read_browser_page",
+          "read_resource",
+          "read_url_content",
+          "replace_file_content",
+          "run_command",
+          "run_workflow",
+          "schedule",
+          "search_marketplace",
+          "search_web",
+          "sed_file",
+          "send_command_input",
+          "send_message",
+          "view_file",
+          "wait",
+          "wait_5_seconds",
+          "write_to_file"
+        ],
+        "permission_mode": "strict",
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "components": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "entrypoint",
+                      "ui",
+                      "api",
+                      "service",
+                      "module",
+                      "worker",
+                      "job",
+                      "datastore",
+                      "queue",
+                      "external",
+                      "config",
+                      "infrastructure"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "description",
+                  "files"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "calls",
+                      "imports",
+                      "routes_to",
+                      "publishes",
+                      "subscribes",
+                      "reads",
+                      "writes",
+                      "triggers",
+                      "renders",
+                      "configures",
+                      "deploys"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "kind",
+                  "description",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "entrypoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "trigger": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "component",
+                  "trigger",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "components",
+            "relations",
+            "entrypoints"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "event": "step_update",
+      "step_update": {
+        "conversation_id": "00000000-0000-0000-0000-000000000000",
+        "step_index": 0,
+        "state": "DONE",
+        "step_type": "user_input"
+      }
+    },
+    {
+      "event": "step_update",
+      "step_update": {
+        "conversation_id": "00000000-0000-0000-0000-000000000000",
+        "step_index": 1,
+        "state": "DONE",
+        "step_type": "agent_response",
+        "text_delta": "{\"components\":[{\"description\":\"Express HTTP server handling order creation requests\",\"files\":[\"src/server.js\"],\"id\":\"api:src/server\",\"kind\":\"api\",\"name\":\"src/server\"},{\"description\":\"Database module used to insert order records\",\"files\":[],\"id\":\"datastore:src/db\",\"kind\":\"datastore\",\"name\":\"src/db\"}],\"entrypoints\":[{\"component\":\"api:src/server\",\"evidence\":{\"file\":\"src/server.js\",\"line\":5,\"quote\":\"app.post('/orders', async (req, res) =\\u003e {\"},\"trigger\":\"POST /orders\"}],\"relations\":[{\"description\":\"Inserts incoming order payload into orders collection\",\"evidence\":{\"file\":\"src/server.js\",\"line\":6,\"quote\":\"await db.insert('orders', req.body);\"},\"from\":\"api:src/server\",\"kind\":\"writes\",\"to\":\"datastore:src/db\"}]}\n",
+        "duration_seconds": 12.965658,
+        "usage": {
+          "input_tokens": 12401,
+          "output_tokens": 3035,
+          "thinking_tokens": 2807,
+          "cache_read_tokens": 0,
+          "total_tokens": 15436
+        }
+      }
+    },
+    {
+      "event": "step_update",
+      "step_update": {
+        "conversation_id": "00000000-0000-0000-0000-000000000000",
+        "step_index": 2,
+        "state": "DONE",
+        "step_type": "finish",
+        "duration_seconds": 0.842133
+      }
+    },
+    {
+      "event": "result",
+      "result": {
+        "conversation_id": "00000000-0000-0000-0000-000000000000",
+        "status": "SUCCESS",
+        "response": "{\"components\":[{\"description\":\"Express HTTP server handling order creation requests\",\"files\":[\"src/server.js\"],\"id\":\"api:src/server\",\"kind\":\"api\",\"name\":\"src/server\"},{\"description\":\"Database module used to insert order records\",\"files\":[],\"id\":\"datastore:src/db\",\"kind\":\"datastore\",\"name\":\"src/db\"}],\"entrypoints\":[{\"component\":\"api:src/server\",\"evidence\":{\"file\":\"src/server.js\",\"line\":5,\"quote\":\"app.post('/orders', async (req, res) =\\u003e {\"},\"trigger\":\"POST /orders\"}],\"relations\":[{\"description\":\"Inserts incoming order payload into orders collection\",\"evidence\":{\"file\":\"src/server.js\",\"line\":6,\"quote\":\"await db.insert('orders', req.body);\"},\"from\":\"api:src/server\",\"kind\":\"writes\",\"to\":\"datastore:src/db\"}]}\n",
+        "duration_seconds": 13.008089,
+        "num_turns": 1,
+        "structured_output": {
+          "components": [
+            {
+              "description": "Express HTTP server handling order creation requests",
+              "files": [
+                "src/server.js"
+              ],
+              "id": "api:src/server",
+              "kind": "api",
+              "name": "src/server"
+            },
+            {
+              "description": "Database module used to insert order records",
+              "files": [],
+              "id": "datastore:src/db",
+              "kind": "datastore",
+              "name": "src/db"
+            }
+          ],
+          "entrypoints": [
+            {
+              "component": "api:src/server",
+              "evidence": {
+                "file": "src/server.js",
+                "line": 5,
+                "quote": "app.post('/orders', async (req, res) => {"
+              },
+              "trigger": "POST /orders"
+            }
+          ],
+          "relations": [
+            {
+              "description": "Inserts incoming order payload into orders collection",
+              "evidence": {
+                "file": "src/server.js",
+                "line": 6,
+                "quote": "await db.insert('orders', req.body);"
+              },
+              "from": "api:src/server",
+              "kind": "writes",
+              "to": "datastore:src/db"
+            }
+          ]
+        },
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "components": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "entrypoint",
+                      "ui",
+                      "api",
+                      "service",
+                      "module",
+                      "worker",
+                      "job",
+                      "datastore",
+                      "queue",
+                      "external",
+                      "config",
+                      "infrastructure"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "description",
+                  "files"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "relations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "calls",
+                      "imports",
+                      "routes_to",
+                      "publishes",
+                      "subscribes",
+                      "reads",
+                      "writes",
+                      "triggers",
+                      "renders",
+                      "configures",
+                      "deploys"
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "from",
+                  "to",
+                  "kind",
+                  "description",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "entrypoints": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "component": {
+                    "type": "string"
+                  },
+                  "trigger": {
+                    "type": "string"
+                  },
+                  "evidence": {
+                    "type": "object",
+                    "properties": {
+                      "file": {
+                        "type": "string"
+                      },
+                      "line": {
+                        "type": "integer"
+                      },
+                      "quote": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "quote"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "component",
+                  "trigger",
+                  "evidence"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "components",
+            "relations",
+            "entrypoints"
+          ],
+          "additionalProperties": false
+        },
+        "usage": {
+          "input_tokens": 12401,
+          "output_tokens": 3035,
+          "thinking_tokens": 2807,
+          "cache_read_tokens": 0,
+          "total_tokens": 15436
+        }
+      }
+    }
+  ]
+}

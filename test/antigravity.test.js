@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { analyzeProject, ANALYSIS_VERSION } from '../src/analyze.js';
 import { AGENTS } from '../src/agents/index.js';
 import { AgentInterruptedError } from '../src/agents/process.js';
+import { EXTRACTION_SCHEMA } from '../src/schemas.js';
 import {
   antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
   loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
@@ -270,6 +271,20 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     await withEnv({ FAKE_AGY_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: SCHEMA }), pattern, mode))();
   }
 });
+
+test('accepts a recorded real agy run made with the current settings and response format', withEnv({ FAKE_AGY_MODE: 'replay' }, async () => {
+  const recorded = JSON.parse(readFileSync(new URL('./fixtures/agy-transcript.json', import.meta.url), 'utf8'));
+  // The recording must match what is sent today; otherwise run ci/record-agy-transcript.mjs again.
+  assert.deepEqual(recorded.sent, { settings: SESSION_SETTINGS, schema: EXTRACTION_SCHEMA }, 'the recording is out of date');
+  // These fields come from agy itself, not from the fake's arguments.
+  const [init] = recorded.events;
+  assert.equal(init.init.permission_mode, 'strict');
+  assert.deepEqual(init.init.json_schema, EXTRACTION_SCHEMA);
+  const { output, usage } = await createAntigravityRunner({ command })({ prompt: 'x', schema: EXTRACTION_SCHEMA });
+  assert.deepEqual(output, recorded.events.at(-1).result.structured_output);
+  assert.ok(output.relations.length > 0 && output.entrypoints.length > 0, 'the recorded answer cites the code');
+  assert.ok(usage.inputTokens > 0 && usage.outputTokens > 0);
+}));
 
 test('keeps a checked answer when the reported token counts are malformed', withEnv({ FAKE_AGY_MODE: 'badusage' }, async () => {
   const { usage } = await createAntigravityRunner({ command })({ prompt: 'x', schema: SCHEMA });
