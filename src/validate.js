@@ -22,6 +22,10 @@ function definitionProblem(schema, at) {
     if (!KEYWORDS.has(key)) return `${at}: unsupported schema keyword "${key}"`;
   }
   if (schema.type !== undefined && !Object.hasOwn(TYPES, schema.type)) return `${at}: unsupported schema type "${schema.type}"`;
+  // Values are compared with ===, so only primitive enum members can match.
+  if (schema.enum !== undefined && (!Array.isArray(schema.enum) || schema.enum.some((member) => member !== null && typeof member === 'object'))) {
+    return `${at}: unsupported schema for enum`;
+  }
   if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
     return `${at}: unsupported schema for additionalProperties`;
   }
