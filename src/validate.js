@@ -29,6 +29,10 @@ function definitionProblem(schema, at) {
   if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
     return `${at}: unsupported schema for additionalProperties`;
   }
+  if (schema.properties !== undefined && !isObject(schema.properties)) return `${at}: unsupported schema for properties`;
+  if (schema.required !== undefined && (!Array.isArray(schema.required) || schema.required.some((key) => typeof key !== 'string'))) {
+    return `${at}: unsupported schema for required`;
+  }
   if (schema.items !== undefined) {
     const problem = definitionProblem(schema.items, `${at}[]`);
     if (problem) return problem;
