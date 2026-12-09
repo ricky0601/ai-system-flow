@@ -75,6 +75,15 @@ test('stops the run when the session could do more than answer', () => {
   assert.throws(() => inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: false }, {}), /did not report its session setup/);
   assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: true, result: 'failed' }, {}), null);
   assert.equal(inspectClaudeEvent({ type: 'rate_limit_event', rate_limit_info: {} }, state), null);
+  assert.throws(() => inspectClaudeEvent({ type: 'system', subtype: 'stop_hook_summary' }, state), /ran a hook \(stop_hook_summary\)/);
+  assert.throws(() => inspectClaudeEvent({ type: 'system', subtype: 'task_started' }, state), /event that cannot be checked \(system task_started\)/);
+  assert.throws(() => inspectClaudeEvent({ type: 'system' }, state), /system without a subtype/);
+  assert.equal(inspectClaudeEvent({ type: 'system', subtype: 'api_retry' }, state), null);
+  // An error result before init is left to the runner, which reports its message.
+  assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'error_during_execution', is_error: false }, {}), null);
+  const once = { initialized: true };
+  assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: true }, once), null);
+  assert.throws(() => inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: false }, once), /more than one result/);
   assert.equal(inspectClaudeEvent({ type: 'result', subtype: 'success', is_error: false }, state), null);
   assert.equal(inspectClaudeEvent({ type: 'assistant', message: { content: [{ type: 'thinking' }, { type: 'text', text: 'ok' }] } }, state), null);
 });
