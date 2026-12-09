@@ -28,11 +28,15 @@ const failures = [
   ['output rejection', /Rejected test output/],
   ['SIGINT', (error) => error instanceof AgentInterruptedError && error.exitCode === 130],
   ['SIGTERM', (error) => error instanceof AgentInterruptedError && error.exitCode === 143],
+  ['SIGHUP', (error) => error instanceof AgentInterruptedError && error.exitCode === 129],
 ];
+const posixOnly = { skip: !['darwin', 'linux'].includes(process.platform) };
+const signalListeners = () => ['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => process.listenerCount(signal));
 
 for (const [mode, expectedError] of failures) {
-  test(`a POSIX agent ${mode} stops its process group`, { skip: !['darwin', 'linux'].includes(process.platform) }, async () => {
+  test(`a POSIX agent ${mode} stops its process group`, posixOnly, async () => {
     let pids;
+    const listeners = signalListeners();
     try {
       await assert.rejects(runAgentProcess({
         resolved: { command: process.execPath, prefixArgs: [], shell: false },
@@ -42,9 +46,10 @@ for (const [mode, expectedError] of failures) {
         onLine(line) {
           pids = JSON.parse(line);
           if (mode === 'output rejection') throw new Error('Rejected test output');
-          if (mode === 'SIGINT' || mode === 'SIGTERM') process.kill(process.pid, mode);
+          if (mode.startsWith('SIG')) process.kill(process.pid, mode);
         },
       }), expectedError);
+      assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
       assert.ok(pids, 'both processes started');
       assert.equal(isRunning(pids.parent), false, 'agent was stopped');
       // The worker may still be finalizing exit just after closing its pipes.
@@ -57,3 +62,35 @@ for (const [mode, expectedError] of failures) {
     }
   });
 }
+
+// The worker leaves the agent's process group but keeps the shared pipes open.
+const escaped = `
+  const worker = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(worker)}, String(process.pid)], { stdio: 'inherit', detached: true });
+  worker.unref();
+  setTimeout(() => {}, 10_000);
+`;
+
+test('a stopped POSIX agent does not wait forever for a descendant that left its group', { ...posixOnly, timeout: 15_000 }, async () => {
+  let pids;
+  const listeners = signalListeners();
+  try {
+    const started = Date.now();
+    await assert.rejects(runAgentProcess({
+      resolved: { command: process.execPath, prefixArgs: [], shell: false },
+      args: ['-e', escaped],
+      label: 'Test agent',
+      timeoutMs: 1000,
+      onLine(line) {
+        pids = JSON.parse(line);
+      },
+    }), /did not finish/);
+    assert.ok(Date.now() - started < 9000, 'rejected before the descendant exited on its own');
+    assert.ok(pids, 'both processes started');
+    assert.equal(isRunning(pids.parent), false, 'agent was stopped');
+    assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
+  } finally {
+    for (const pid of Object.values(pids ?? {})) {
+      if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+    }
+  }
+});

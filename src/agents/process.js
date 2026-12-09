@@ -10,9 +10,14 @@ export class AgentError extends Error {
 export class AgentInterruptedError extends AgentError {
   constructor(signal) {
     super(`Agent run interrupted (${signal}).`);
-    this.exitCode = signal === 'SIGINT' ? 130 : 143;
+    this.exitCode = { SIGINT: 130, SIGHUP: 129 }[signal] ?? 143;
   }
 }
+
+// Signals that stop a run. SIGHUP comes from a closed terminal or SSH session.
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+// How long a stopped run waits for the agent to exit before reporting anyway.
+const STOP_WAIT_MS = 5000;
 
 /** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
 export function quoteWindowsArg(arg) {
@@ -58,11 +63,29 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let settled = false;
     let closed = false;
     let timer = null;
+    let listening = false;
+
+    const onSignal = (signal) => {
+      if (!grouped) {
+        // The terminal already sent Ctrl+C to the attached agent. Other signals
+        // are passed on, so it exits and its caller can clean up.
+        if (signal !== 'SIGINT') child.kill(signal);
+        return;
+      }
+      finish(new AgentInterruptedError(signal));
+    };
+    const release = () => {
+      if (!listening) return;
+      listening = false;
+      for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+    };
 
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      // A further signal now ends ai-system-flow itself.
+      release();
       if (!error) return resolve(value);
       onStop?.(error);
       if (grouped && child.pid !== undefined) {
@@ -74,15 +97,25 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
           if (cause.code !== 'ESRCH') return reject(new AgentError(`${error.message} Could not stop the agent process group (${cause.code}).`));
         }
         if (closed) return reject(error);
-        // Wait for exit and the shared pipes to close before cleaning up.
-        child.once('close', () => reject(error));
+        // Wait for exit and the shared pipes to close before cleaning up. A
+        // descendant that left the group can hold the pipes open, so the wait
+        // is bounded.
+        const giveUp = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          reject(error);
+        }, STOP_WAIT_MS);
+        child.once('close', () => {
+          clearTimeout(giveUp);
+          reject(error);
+        });
         return;
       }
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(error);
       stopTree(child);
       // Report only once the process has ended: on Windows a running agent keeps
       // its working folder locked, so cleaning up earlier would fail.
-      const giveUp = setTimeout(() => reject(error), 5000);
+      const giveUp = setTimeout(() => reject(error), STOP_WAIT_MS);
       child.once('exit', () => {
         clearTimeout(giveUp);
         reject(error);
@@ -97,11 +130,11 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       }
     };
 
-    const interrupt = (signal) => finish(new AgentInterruptedError(signal));
-    if (grouped) {
-      // Terminal signals no longer reach the separate group automatically.
-      process.on('SIGINT', interrupt);
-      process.on('SIGTERM', interrupt);
+    if (grouped || inherit) {
+      // Terminal signals no longer reach a separate group automatically, and an
+      // interactive agent must exit before its working folder is removed.
+      listening = true;
+      for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
     }
     child.on('error', (error) => finish(error.code === 'ENOENT' ? new AgentError(notInstalled) : error));
     if (timeoutMs) {
@@ -131,10 +164,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     }
     child.on('close', (code) => {
       closed = true;
-      if (grouped) {
-        process.off('SIGINT', interrupt);
-        process.off('SIGTERM', interrupt);
-      }
+      release();
       emitLine(pending);
       finish(null, { code, stdout, stderr });
     });
