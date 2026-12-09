@@ -1,7 +1,7 @@
 // Stands in for the Antigravity CLI (agy) in tests and the Windows smoke test:
 // records how it was called and plays back the stream-json events selected by
 // FAKE_AGY_MODE. The shapes follow real agy 1.5.27 output.
-import { readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -10,6 +10,8 @@ const id = 'c3b66b04-872b-4fbe-a3a4-058a026ef20a';
 // As in agy's own output, input_tokens leaves out cache_read_tokens.
 const usage = { input_tokens: 7, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 3, total_tokens: 11 };
 const settings = () => JSON.parse(value('--settings') ?? '{}');
+const signInFile = process.env.FAKE_AGY_SIGN_IN_FILE;
+const signedIn = () => !signInFile || existsSync(signInFile);
 // Every launch must happen in an empty folder, never in the analyzed project.
 const emptyFolder = () => readdirSync('.').length === 0;
 const refuse = (reason) => {
@@ -18,30 +20,36 @@ const refuse = (reason) => {
 };
 
 // process.exitCode instead of process.exit(), so piped output is flushed.
-if (args[0] === '-p' && args[1] === '/usage') {
-  const login = process.env.FAKE_AGY_LOGIN ?? 'google';
-  // A saved disableSlashCommands would send /usage to the model unless overridden.
-  const { modelProvider, disableSlashCommands } = settings();
-  if (value('--output-format') !== 'json' || modelProvider !== '' || disableSlashCommands !== false) {
-    refuse('status check without the expected output format or settings');
+if (args.includes('usage')) {
+  const login = process.env.FAKE_AGY_LOGIN;
+  const { modelProvider, useG1Credits } = settings();
+  if (args.length !== 4 || args[0] !== '--settings' || args[2] !== 'usage' || args[3] !== '--json' || modelProvider !== '' || useG1Credits !== false) {
+    refuse('status check must set the session policy before usage --json');
   } else if (!emptyFolder()) {
     refuse('status check outside an empty folder');
   } else if (process.env.FAKE_AGY_HANG) {
     writeFileSync(process.env.FAKE_AGY_HANG, String(process.pid));
     setInterval(() => {}, 1000);
-  } else if (login === 'google') {
-    print({ conversation_id: '', status: 'SUCCESS', response: 'Gemini Models\tWeekly Limit Remaining\t100%\n', num_turns: 0, command: { name: 'usage', data: { groups: [] } } });
-  } else {
+  } else if (login === 'unavailable') {
+    process.stderr.write('Error: could not fetch account usage.\n');
+    process.exitCode = 1;
+  } else if (login === 'unreadable') {
+    process.stdout.write('not JSON\n');
+  } else if (login === 'none' || !signedIn()) {
     process.stderr.write('Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.\n');
     process.exitCode = 1;
+  } else {
+    print({ conversation_id: '', status: 'SUCCESS', response: 'Gemini Models\tWeekly Limit Remaining\t100%\n', num_turns: login === 'model-turn' ? 1 : 0, command: { name: 'usage', data: { groups: [] } } });
   }
 } else if (!args.includes('--input-format') && !args.includes('-p')) {
   // Interactive sign-in: a saved API-key provider would stop agy at startup.
   if (settings().modelProvider !== '') refuse('interactive sign-in without the provider override');
   else if (!emptyFolder()) refuse('interactive sign-in outside an empty folder');
-  else process.exitCode = 0;
+  else if (signInFile && process.env.FAKE_AGY_LOGIN !== 'none') writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
+} else if (!signedIn()) {
+  refuse('analysis started without a signed-in account');
 } else if (process.env.FAKE_AGY_HANG) {
   writeFileSync(process.env.FAKE_AGY_HANG, String(process.pid));
   setInterval(() => {}, 1000);

@@ -114,9 +114,7 @@ test('on Windows, runs only an agy.exe from an absolute PATH folder', () => {
   assert.equal(resolveAntigravityCommand({ platform: 'win32', env: { Path: 'bin;.\\tools' }, exists: () => true }), null, 'relative PATH entries are skipped');
 });
 
-test('accepts only a signed-in Google account, checked in an empty folder with API-key providers and slash-command settings overridden', async () => {
-  // The fake refuses the check unless it runs in an empty folder with JSON
-  // output, modelProvider "", and disableSlashCommands false.
+test('checks Google sign-in with the dedicated JSON quota command in an empty folder', async () => {
   const status = await getAntigravityLoginStatus({ command });
   assert.deepEqual(status, { loggedIn: true, method: 'google' });
   await withEnv({ FAKE_AGY_LOGIN: 'none' }, async () => {
@@ -124,6 +122,14 @@ test('accepts only a signed-in Google account, checked in an empty folder with A
     await assert.rejects(requireAntigravityLogin({ command }), /not signed in with a Google account/);
   })();
   await requireAntigravityLogin({ command });
+});
+
+test('distinguishes an unverified quota response from sign-out', async () => {
+  for (const response of ['unavailable', 'unreadable', 'model-turn']) {
+    await withEnv({ FAKE_AGY_LOGIN: response }, async () => {
+      await assert.rejects(requireAntigravityLogin({ command }), /could not verify Antigravity CLI sign-in/, response);
+    })();
+  }
 });
 
 test('stops a hung login check instead of waiting forever', async () => {

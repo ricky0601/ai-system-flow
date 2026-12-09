@@ -72,7 +72,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
   - Hooks, MCP servers, and rules (`GEMINI.md`, `AGENTS.md`) that you set up in your own `~/.gemini` still load and run as in any `agy` session. Hooks receive the conversation, which includes the file contents.
   - ai-system-flow does not know which model agy uses. After changing the model in agy, run `start --fresh` so cached answers from the previous model are not reused.
   - Each run is saved as a conversation in `~/.gemini/antigravity-cli`.
-  - Sign in with a personal Google account: a Google Cloud project sign-in (pay as you go) is not detected and would bill that project.
+  - Sign in with a personal Google account: a Google Cloud project sign-in (pay as you go) is not detected and would bill that project. Sign-in is checked with the dedicated `agy usage --json` command, not a model prompt. The check ignores a saved Gemini API-key provider and disables paid AI credits. If the check cannot complete, analysis stops without treating the failure as a sign-out.
 
 ## How analysis works
 
