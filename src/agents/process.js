@@ -7,6 +7,13 @@ export class AgentError extends Error {
   }
 }
 
+export class AgentInterruptedError extends AgentError {
+  constructor(signal) {
+    super(`Agent run interrupted (${signal}).`);
+    this.exitCode = signal === 'SIGINT' ? 130 : 143;
+  }
+}
+
 /** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
 export function quoteWindowsArg(arg) {
   if (/^[A-Za-z0-9_\-.:\\/=,@+]+$/.test(arg)) return arg;
@@ -36,7 +43,10 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
   if (stopError) return Promise.reject(stopError);
   if (!resolved) return Promise.reject(new AgentError(notInstalled));
   const fullArgs = [...resolved.prefixArgs, ...args];
-  const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true };
+  // Leave interactive sign-in attached to the terminal. A piped POSIX run
+  // gets its own process group so aborting it can stop its descendants too.
+  const grouped = process.platform !== 'win32' && !inherit;
+  const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true, detached: grouped };
 
   return new Promise((resolve, reject) => {
     const child = resolved.shell
@@ -46,6 +56,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let stderr = '';
     let pending = '';
     let settled = false;
+    let closed = false;
     let timer = null;
 
     const finish = (error, value) => {
@@ -54,6 +65,19 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       clearTimeout(timer);
       if (!error) return resolve(value);
       onStop?.(error);
+      if (grouped && child.pid !== undefined) {
+        // A descendant can retain the group even after the agent exits. Stop
+        // the entire group, including processes that ignore SIGTERM.
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+        } catch (cause) {
+          if (cause.code !== 'ESRCH') return reject(new AgentError(`${error.message} Could not stop the agent process group (${cause.code}).`));
+        }
+        if (closed) return reject(error);
+        // Wait for exit and the shared pipes to close before cleaning up.
+        child.once('close', () => reject(error));
+        return;
+      }
       if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return reject(error);
       stopTree(child);
       // Report only once the process has ended: on Windows a running agent keeps
@@ -73,6 +97,12 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       }
     };
 
+    const interrupt = (signal) => finish(new AgentInterruptedError(signal));
+    if (grouped) {
+      // Terminal signals no longer reach the separate group automatically.
+      process.on('SIGINT', interrupt);
+      process.on('SIGTERM', interrupt);
+    }
     child.on('error', (error) => finish(error.code === 'ENOENT' ? new AgentError(notInstalled) : error));
     if (timeoutMs) {
       timer = setTimeout(() => finish(new AgentError(`${label} did not finish within ${Math.round(timeoutMs / 60_000)} minutes.`)), timeoutMs);
@@ -100,6 +130,11 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       child.stdin.end(input ?? '');
     }
     child.on('close', (code) => {
+      closed = true;
+      if (grouped) {
+        process.off('SIGINT', interrupt);
+        process.off('SIGTERM', interrupt);
+      }
       emitLine(pending);
       finish(null, { code, stdout, stderr });
     });
