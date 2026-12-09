@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { analyzeProject, ANALYSIS_VERSION } from '../src/analyze.js';
 import { AGENTS } from '../src/agents/index.js';
+import { AgentInterruptedError } from '../src/agents/process.js';
 import {
   antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
   loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
@@ -185,17 +186,50 @@ test('signs in interactively from an empty folder with the API-key provider over
   await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), /login did not complete/))();
 });
 
-test('an interrupted sign-in ends agy and removes its folder', { skip: process.platform === 'win32' && 'signals to the test process are not catchable on Windows' }, async () => {
+const signalsCatchable = { skip: process.platform === 'win32' && 'signals to the test process are not catchable on Windows' };
+
+// Starts a sign-in that hangs and returns it once agy is running, with its folder.
+async function hungLogin(env) {
   const startedFile = path.join(await tempDir(), 'login.cwd');
-  const listeners = process.listenerCount('SIGTERM');
-  await withEnv({ FAKE_AGY_HANG: startedFile }, async () => {
-    const login = loginAntigravity({ command });
-    while (!existsSync(startedFile)) await delay(20);
-    process.kill(process.pid, 'SIGTERM');
-    await assert.rejects(login, /login did not complete/);
-  })();
-  assert.equal(existsSync(readFileSync(startedFile, 'utf8')), false, 'the sign-in folder was removed');
-  assert.equal(process.listenerCount('SIGTERM'), listeners, 'signal handling was released');
+  Object.assign(process.env, { FAKE_AGY_HANG: startedFile, ...env });
+  const login = loginAntigravity({ command });
+  let folder = '';
+  for (let i = 0; i < 250 && !folder; i++) {
+    await delay(20);
+    folder = existsSync(startedFile) ? readFileSync(startedFile, 'utf8') : '';
+  }
+  for (const key of ['FAKE_AGY_HANG', ...Object.keys(env)]) delete process.env[key];
+  assert.ok(folder, 'the sign-in started');
+  return { login, folder };
+}
+
+for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  test(`a ${signal} sent only to ai-system-flow ends the sign-in, removes its folder, and reports the interruption`, signalsCatchable, async () => {
+    const listeners = process.listenerCount(signal);
+    const { login, folder } = await hungLogin({});
+    process.kill(process.pid, signal);
+    await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === exitCode);
+    assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
+    assert.equal(process.listenerCount(signal), listeners, 'signal handling was released');
+  });
+}
+
+test('a sign-in that keeps running after a signal is forced after the stop wait', { ...signalsCatchable, timeout: 15_000 }, async () => {
+  const { login, folder } = await hungLogin({ FAKE_AGY_STUBBORN: '1' });
+  const started = Date.now();
+  process.kill(process.pid, 'SIGINT');
+  await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
+  assert.ok(Date.now() - started >= 4500, 'the agent was given the stop wait first');
+  assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
+});
+
+test('a second signal forces a sign-in that keeps running', signalsCatchable, async () => {
+  const { login, folder } = await hungLogin({ FAKE_AGY_STUBBORN: '1' });
+  process.kill(process.pid, 'SIGINT');
+  await delay(300);
+  process.kill(process.pid, 'SIGINT');
+  await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
+  assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
 });
 
 test('sends the prompt on stdin without API keys and returns the checked structured output', withEnv({ GEMINI_API_KEY: 'secret', AGY_ADC_AUTH: 'true', GOOGLE_CLOUD_PROJECT: 'p', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
