@@ -1,6 +1,6 @@
 {
   "name": "ai-system-flow",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Visualize local project architecture and workflows with your own AI agent.",
   "keywords": [
     "architecture",
