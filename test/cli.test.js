@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, writeFile } from 'node:fs/promises';
+import { access, readFile, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -222,6 +222,20 @@ test('Antigravity login persists for subsequent status and start commands', { sk
   assert.equal(blocked.code, 1);
   assert.match(blocked.stdout, /Sending the file contents to Antigravity CLI with your Google account/);
   assert.match(blocked.stderr, /Antigravity CLI attempted a disallowed action \(run_command\)/);
+
+  // A taken port makes start stop right after saving instead of serving.
+  const blocker = net.createServer();
+  await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+  try {
+    await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'antigravity', include: ['app.js'], port: blocker.address().port }));
+    const analyzed = await run(['start', '--no-open'], cwd, { ...env, FAKE_AGY_MODE: 'analysis' });
+    assert.match(analyzed.stderr, /already in use/);
+    const saved = JSON.parse(await readFile(path.join(cwd, '.ai-system-flow', 'analysis.json'), 'utf8'));
+    assert.equal(saved.version, ANALYSIS_VERSION);
+    assert.deepEqual(saved.agent, { type: 'antigravity' });
+  } finally {
+    blocker.close();
+  }
 });
 
 test('start --reuse notes when the saved analysis came from another agent or language', async () => {
