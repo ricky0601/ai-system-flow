@@ -17,11 +17,35 @@ const emptyFolder = () => readdirSync('.').length === 0;
 // Every launch must arrive without API keys, cloud credentials, or a gateway, and with auto-update off.
 const leakedEnv = () => Object.keys(process.env).find((key) => /^(GEMINI_API_KEY$|AGY_ADC_AUTH$|GOOGLE_|AGY_LLM_GATEWAY_)/i.test(key))
   ?? (process.env.AGY_CLI_DISABLE_AUTO_UPDATE === 'true' ? undefined : 'AGY_CLI_DISABLE_AUTO_UPDATE');
-// The smallest answer that matches a response schema, as a model could give it.
-const sample = (schema) => {
-  if (schema.enum) return schema.enum[0];
-  if (schema.type === 'object') return Object.fromEntries((schema.required ?? []).map((key) => [key, sample(schema.properties[key])]));
-  return { array: [], string: '', integer: 0, number: 0, boolean: false }[schema.type] ?? null;
+// An answer built only from what the prompt contains: the extraction cites the
+// first source line it was sent, and the synthesis uses the first verified fact.
+const analysisAnswer = (schema, prompt) => {
+  if (schema.properties.relations) {
+    const file = /^=== FILE (.+) \(lines /m.exec(prompt)?.[1];
+    const cited = /^(\d+)\| (\S.*)$/m.exec(prompt);
+    if (!file || !cited) return { components: [], relations: [], entrypoints: [] };
+    const evidence = { file, line: Number(cited[1]), quote: cited[2] };
+    return {
+      components: [
+        { id: 'module:source', name: file, kind: 'module', description: 'The first file sent.', files: [file] },
+        { id: 'external:runtime', name: 'Runtime', kind: 'external', description: 'Where the module runs.', files: [] },
+      ],
+      relations: [{ from: 'module:source', to: 'external:runtime', kind: 'calls', description: 'Runs in the runtime.', evidence }],
+      entrypoints: [{ component: 'module:source', trigger: 'Module load', evidence }],
+    };
+  }
+  // A fact row such as ["E1","module:source",...]; the instructions only name "E1" in prose.
+  const fact = /\["(E\d+)",/.exec(prompt)?.[1];
+  const evidenceIds = fact ? [fact] : [];
+  return {
+    overview: 'A module that runs in its runtime.',
+    components: [
+      { id: 'module:source', name: 'Source', kind: 'module', description: 'The analyzed module.', files: [] },
+      { id: 'external:runtime', name: 'Runtime', kind: 'external', description: 'Where the module runs.', files: [] },
+    ],
+    dependencies: [{ from: 'module:source', to: 'external:runtime', kind: 'calls', label: 'runs in', evidenceIds }],
+    flows: [{ id: 'load', title: 'Module load', summary: 'The module is loaded.', trigger: 'Module load', steps: [{ component: 'module:source', action: 'Loads', evidenceIds }], gaps: [] }],
+  };
 };
 const refuse = (reason) => {
   process.stderr.write(`fake agy refused: ${reason}\n`);
@@ -128,7 +152,7 @@ if (args.includes('usage')) {
       return;
     }
     const output = mode === 'analysis'
-      ? sample(schema)
+      ? analysisAnswer(schema, JSON.parse(input).message.content)
       : mode === 'invalid'
       ? { args, unexpected: true }
       : {
