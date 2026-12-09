@@ -82,7 +82,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - One agent CLI:
   - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT, or
   - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated.
-- macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex.
+- macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex and with Claude Code.
 
 ## Contributing
 
