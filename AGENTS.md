@@ -64,12 +64,15 @@ Do not weaken these without an explicit decision recorded in the commit message.
     non-built-in plugin, hook, or an API key is aborted, and so is any event the checks cannot
     inspect (`inspectClaudeEvent` in `src/agents/claude.js`). Never use `--bare`: it ignores the
     subscription login.
-  - The Antigravity CLI cannot remove its tools or the user's own customizations. It runs with
-    `SESSION_SETTINGS` (strict approval, deny rules for file, command, MCP, and URL actions, no
-    API-key provider, no paid credits) and `--disable-slash-commands`. The run is aborted unless
-    `init` reports `permission_mode: strict` and the sent schema, and on any tool or subagent step
-    or unknown event (`inspectAntigravityEvent` in `src/agents/antigravity.js`); the answer is
-    checked with `src/validate.js`. Hooks, MCP servers, and rules in the user's own `~/.gemini` are
+  - The Antigravity CLI cannot remove its tools or the user's own customizations. Analysis runs
+    use `SESSION_SETTINGS` (strict approval, deny rules for file, command, MCP, and URL actions,
+    no API-key provider, no paid credits) and `--disable-slash-commands`; `agent login` and
+    `agent status` use narrower settings and are not checked this way. An analysis run is aborted
+    unless `init` reports `permission_mode: strict` and the sent schema, and on any tool or
+    subagent step, unknown event, or output after the result (`inspectAntigravityEvent` in
+    `src/agents/antigravity.js`); the answer is checked with `src/validate.js`. The prompt is
+    already on stdin when `init` arrives, so this check decides whether the answer is used, not
+    whether the files are sent. Hooks, MCP servers, and rules in the user's own `~/.gemini` are
     the user's responsibility and are documented in the README, decided in #3.
 - **Evidence**: only facts whose quote exists at the cited line (±3 lines) reach synthesis. The UI
   labels connections "Cited in code" or "Inferred"; never present an inference as cited.
