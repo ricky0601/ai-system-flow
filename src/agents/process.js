@@ -31,10 +31,10 @@ function stopTree(child) {
  * stopped() returns an error, the agent is not started and that error rejects.
  */
 export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd, input, inherit = false, timeoutMs = 0, onLine, onStop, stopped }) {
-  if (!resolved) return Promise.reject(new AgentError(notInstalled));
   // Another run may have failed while this one was being prepared.
   const stopError = stopped?.();
   if (stopError) return Promise.reject(stopError);
+  if (!resolved) return Promise.reject(new AgentError(notInstalled));
   const fullArgs = [...resolved.prefixArgs, ...args];
   const options = { cwd, env, stdio: inherit ? 'inherit' : 'pipe', windowsHide: true };
 
