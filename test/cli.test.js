@@ -106,7 +106,7 @@ test('agent commands read only the agent from the config', async () => {
   assert.equal(login.code, 0, login.stderr);
 
   for (const [content, pattern] of [
-    [JSON.stringify({ agent: 'gemini' }), /"agent" must be one of: codex, claude\./],
+    [JSON.stringify({ agent: 'gemini' }), /"agent" must be one of: codex, claude, antigravity\./],
     ['{', /is not valid JSON/],
     ['[]', /must contain a JSON object/],
   ]) {
@@ -124,7 +124,7 @@ test('start validates the agent and requires its login only when not reusing', a
   await writeFile(config, JSON.stringify({ agent: 'gemini' }));
   const invalid = await run(['start', '--no-open'], cwd, env);
   assert.equal(invalid.code, 1);
-  assert.match(invalid.stderr, /"agent" must be one of: codex, claude\./);
+  assert.match(invalid.stderr, /"agent" must be one of: codex, claude, antigravity\./);
 
   await writeFile(config, JSON.stringify({ agent: 'codex', include: ['app.js'] }));
   await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
@@ -180,6 +180,36 @@ test('agent commands and start follow the agent set in the config', { skip: proc
   assert.equal(blocked.code, 1);
   assert.match(blocked.stdout, /Sending the file contents to Claude Code with your Claude subscription/);
   assert.match(blocked.stderr, /Claude Code attempted a disallowed action \(Bash\)/);
+});
+
+// ci/windows-smoke.mjs covers starting agy.exe on Windows.
+test('agent commands and start work with the Antigravity CLI', { skip: process.platform === 'win32' && 'needs a fake agy on PATH' }, async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  const fake = fileURLToPath(new URL('../ci/fake-agy.mjs', import.meta.url));
+  await writeFile(path.join(env.PATH, 'agy'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'antigravity', include: ['app.js'] }));
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
+
+  const status = await run(['agent', 'status'], cwd, env);
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.stdout.trim(), 'Antigravity CLI: logged in with a Google account.');
+  const signedOut = await run(['agent', 'status'], cwd, { ...env, FAKE_AGY_LOGIN: 'none' });
+  assert.equal(signedOut.code, 1);
+  assert.equal(signedOut.stdout.trim(), 'Antigravity CLI: not logged in. Run "ai-system-flow agent login".');
+
+  const login = await run(['agent', 'login'], cwd, env);
+  assert.equal(login.code, 0, login.stderr);
+  assert.equal(login.stdout.trim(), 'Antigravity CLI is signed in with your Google account.');
+
+  const loggedOut = await run(['start', '--no-open'], cwd, { ...env, FAKE_AGY_LOGIN: 'none' });
+  assert.equal(loggedOut.code, 1);
+  assert.match(loggedOut.stderr, /Antigravity CLI is not signed in with a Google account/);
+
+  const blocked = await run(['start', '--no-open'], cwd, { ...env, FAKE_AGY_MODE: 'tool' });
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stdout, /Sending the file contents to Antigravity CLI with your Google account/);
+  assert.match(blocked.stderr, /Antigravity CLI attempted a disallowed action \(run_command\)/);
 });
 
 test('start --reuse notes when the saved analysis came from another agent or language', async () => {

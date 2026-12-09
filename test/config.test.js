@@ -11,8 +11,9 @@ test('config accepts the agents in the registry, with Codex as the default', () 
   assert.equal(DEFAULT_AGENT, 'codex');
   assert.equal(defaultConfig().agent, DEFAULT_AGENT);
   assert.equal(SUPPORTED_AGENTS, REGISTERED_AGENTS);
-  assert.deepEqual(SUPPORTED_AGENTS, ['codex', 'claude']);
+  assert.deepEqual(SUPPORTED_AGENTS, ['codex', 'claude', 'antigravity']);
   assert.equal(validateConfig({ agent: 'claude' }).agent, 'claude');
+  assert.equal(validateConfig({ agent: 'antigravity' }).agent, 'antigravity');
   assert.equal(defaultConfig().model, null);
   assert.deepEqual(Object.keys(AGENTS), SUPPORTED_AGENTS);
   assert.equal(AGENTS.codex.login, loginCodex);
@@ -69,6 +70,7 @@ test('accepts a model name for Claude Code only, never one that reads as a flag'
     assert.throws(() => validateConfig({ agent: 'claude', model }), /"model" must be null or a model name/, JSON.stringify(model));
   }
   assert.throws(() => validateConfig({ model: 'gpt-5' }), /"model" is not supported for Codex yet/);
+  assert.throws(() => validateConfig({ agent: 'antigravity', model: 'gemini-4-hydrogen-high' }), /"model" is not supported for Antigravity CLI yet/);
   // An invalid agent is reported as such, even when it cannot be used as a lookup key.
   assert.throws(() => validateConfig({ agent: { toString: 0 }, model: 'opus' }), /"agent" must be one of/);
 });

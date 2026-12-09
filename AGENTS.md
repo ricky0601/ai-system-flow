@@ -29,12 +29,14 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/batches.js` | Splits files into agent batches with hash-anchored boundaries (stable under small edits). |
 | `src/prompts.js`, `src/schemas.js` | Extraction and synthesis prompts, JSON Schemas for agent output. |
 | `src/evidence.js` | Verifies every cited `file:line` quote against the text that was sent. |
+| `src/validate.js` | Checks agent output against the JSON Schema subset in `src/schemas.js`, for agents that do not enforce it. |
 | `src/analyze.js` | The pipeline: batches → extraction → verified facts → synthesis → final analysis, with cache and metrics. |
 | `src/cache.js` | Content-keyed file cache in `.ai-system-flow/cache`. |
 | `src/agents/index.js` | Agent registry: login, status, runner, and messages per supported agent id. |
 | `src/agents/process.js` | Shared agent process spawning: timeout, process-tree stop, Windows quoting. |
 | `src/agents/codex.js` | Everything Codex-specific: arguments, login, command resolution, event inspection. |
 | `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, login, command resolution, event inspection. |
+| `src/agents/antigravity.js` | Everything Antigravity CLI (`agy`)-specific: session settings, login, command resolution, event inspection. |
 | `src/server.js` | Local HTTP server for `web/` and `/api/analysis`. |
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
@@ -51,8 +53,8 @@ Do not weaken these without an explicit decision recorded in the commit message.
   New skip or redaction rules need a test in `test/scan.test.js`.
 - **Agent authentication** stays with the agent's official CLI. ai-system-flow never stores or
   reads credentials. For Codex, ChatGPT login is required; for Claude Code, a Claude subscription
-  login. API-key and provider variables are stripped from the environment so runs never bill an
-  API key.
+  login; for the Antigravity CLI, a Google account login. API-key and provider variables are
+  stripped from the environment so runs never bill an API key.
 - **Agent sandbox**: every agent runs in an empty temporary folder; the prompt is its only view of
   the project, sent on stdin.
   - Codex runs in a read-only sandbox with its tools disabled. Any tool-call event aborts the run
@@ -62,6 +64,13 @@ Do not weaken these without an explicit decision recorded in the commit message.
     non-built-in plugin, hook, or an API key is aborted, and so is any event the checks cannot
     inspect (`inspectClaudeEvent` in `src/agents/claude.js`). Never use `--bare`: it ignores the
     subscription login.
+  - The Antigravity CLI cannot remove its tools or the user's own customizations. It runs with
+    `SESSION_SETTINGS` (strict approval, deny rules for file, command, MCP, and URL actions, no
+    API-key provider, no paid credits) and `--disable-slash-commands`. The run is aborted unless
+    `init` reports `permission_mode: strict` and the sent schema, and on any tool or subagent step
+    or unknown event (`inspectAntigravityEvent` in `src/agents/antigravity.js`); the answer is
+    checked with `src/validate.js`. Hooks, MCP servers, and rules in the user's own `~/.gemini` are
+    the user's responsibility and are documented in the README, decided in #3.
 - **Evidence**: only facts whose quote exists at the cited line (±3 lines) reach synthesis. The UI
   labels connections "Cited in code" or "Inferred"; never present an inference as cited.
 - **Local server**: binds to `127.0.0.1` only, rejects foreign `Host` headers, and sends the CSP in

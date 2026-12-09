@@ -14,7 +14,7 @@ npx ai-system-flow agent login   # signs in to the configured agent (Codex by de
 npx ai-system-flow start         # analyzes the project and opens http://127.0.0.1:4317
 ```
 
-To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json` before `agent login`.
+To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json` before `agent login`; for the Antigravity CLI, set `"agent": "antigravity"`.
 
 Or install the command once with `npm install -g ai-system-flow` and drop the `npx`. Installing it as a project dependency is not needed: it adds nothing to your `package.json`.
 
@@ -25,7 +25,7 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 | Command | What it does |
 |---|---|
 | `init` | Creates `ai-system-flow.config.json` in the current folder. |
-| `agent login` | Signs in to the agent set in the config (Codex when there is no config yet): Codex with your ChatGPT account, Claude Code with your Claude subscription. For Codex, add `--device-auth` on remote or headless machines. |
+| `agent login` | Signs in to the agent set in the config (Codex when there is no config yet): Codex with your ChatGPT account, Claude Code with your Claude subscription, the Antigravity CLI with your Google account (it opens `agy`; sign in, then type `/exit`). For Codex, add `--device-auth` on remote or headless machines. |
 | `agent status` | Shows whether the agent is signed in with the required account. |
 | `start` | Analyzes the project and opens the web view. |
 | `start --reuse` | Shows the last saved analysis without calling the agent. |
@@ -34,7 +34,7 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 
 ## Time and usage
 
-Analysis runs on your own subscription (ChatGPT through Codex, or Claude through Claude Code), so it counts toward that plan's usage. Switching agents analyzes everything again: cached results are kept per agent. The first run after upgrading from a version without Claude Code support also analyzes everything again, because cached results are now stored per agent and model. As a reference point, with Codex, a 206-file React project (1.3 MB of text):
+Analysis runs on your own subscription (ChatGPT through Codex, Claude through Claude Code, or your Google account's Antigravity plan through the Antigravity CLI), so it counts toward that plan's usage. The free Antigravity quota is small: a few runs can use a noticeable part of the weekly limit, so a paid Google AI plan is recommended for larger projects. Switching agents analyzes everything again: cached results are kept per agent. The first run after upgrading from a version without Claude Code support also analyzes everything again, because cached results are now stored per agent and model. As a reference point, with Codex, a 206-file React project (1.3 MB of text):
 
 | Run | Time | Agent calls | Input tokens |
 |---|---|---|---|
@@ -49,8 +49,8 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 
 | Option | Default | Meaning |
 |---|---|---|
-| `agent` | `"codex"` | Agent used for analysis: `"codex"` (Codex CLI) or `"claude"` (Claude Code). |
-| `model` | `null` | Claude Code only: the model alias or full name, such as `"sonnet"`, `"opus"`, or `"claude-sonnet-5"`. `null` uses `"sonnet"`, which every Claude plan includes; your Claude Code default model and settings are not used. A model your plan does not include stops with a message, or uses your usage credits if you turned them on. Changing it analyzes everything again. Must stay `null` for Codex. |
+| `agent` | `"codex"` | Agent used for analysis: `"codex"` (Codex CLI), `"claude"` (Claude Code), or `"antigravity"` (Antigravity CLI, `agy`). |
+| `model` | `null` | Claude Code only: the model alias or full name, such as `"sonnet"`, `"opus"`, or `"claude-sonnet-5"`. `null` uses `"sonnet"`, which every Claude plan includes; your Claude Code default model and settings are not used. A model your plan does not include stops with a message, or uses your usage credits if you turned them on. Changing it analyzes everything again. Must stay `null` for Codex and the Antigravity CLI, which uses your account's default model. |
 | `language` | `"en"` | Language of the web view and of the agent's descriptions: `"en"` or `"ko"` (`"KR"`, `"ko-KR"`, `"US"` are accepted too). Changing it re-runs only the final synthesis step when the extracted facts are cached; code, paths, and ids stay as written. |
 | `include` | `["."]` | Folders or files to read, relative to the project folder. |
 | `exclude` | dependencies, build output, lockfiles, tests, `docs`, licenses, changelogs, SVGs | Names or globs without `/` (`dist`, `*.test.*`) match a file or folder at any depth. Entries with `/` (`docs/generated`) match that path from the project root. |
@@ -64,9 +64,10 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - Only regular text files under `include` are read. ai-system-flow never runs Git, never reads `.git`, never follows symlinks, and never leaves the project folder. `.gitignore` files are read as plain text.
 - Likely secret files (`.env`, `*.pem`, `*.key`, `.npmrc`, ...) are skipped, and common token formats are redacted before sending.
 - The web view's **Coverage** tab lists every analyzed file and every skipped path with the reason.
-- File contents are sent to the configured agent: Codex processes them in OpenAI's cloud under your ChatGPT account, Claude Code in Anthropic's cloud under your Claude subscription. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official agent CLI. API-key variables are removed from the agent's environment, and an API-key or cloud-provider login is refused, so runs never bill an API key. The web view is served only on `127.0.0.1`.
+- File contents are sent to the configured agent: Codex processes them in OpenAI's cloud under your ChatGPT account, Claude Code in Anthropic's cloud under your Claude subscription, the Antigravity CLI in Google's cloud under your Google account. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official agent CLI. API-key variables are removed from the agent's environment, and an API-key or cloud-provider login is refused, so runs never bill an API key. The web view is served only on `127.0.0.1`.
 - Codex runs with shell, web search, plugins, and user config disabled, in an empty read-only working folder. The run is aborted if the model attempts any tool call.
 - Claude Code runs in safe mode in an empty working folder, with every tool, hook, MCP server, skill, `CLAUDE.md` file, and your user and project settings turned off, and no plugins except the ones built into Claude Code; its only tool returns the structured answer. There is no separate read-only file sandbox: with no tools, the model cannot touch files. The run is aborted if the session starts with anything more, uses an API key, runs a hook, prints output that cannot be checked, or the model attempts any other tool call.
+- The Antigravity CLI cannot turn off its tools or your own customizations, so it runs in an empty working folder with session-only settings that deny every file, command, MCP, and URL action, require an approval that a non-interactive run cannot get for every other tool action, ignore a Gemini API-key setup, and never spend paid AI credits; Gemini API-key, Application Default Credentials, Google Cloud, and gateway variables are removed. The run is aborted if the session does not report these settings and the expected answer format, if the model starts any tool or subagent, or if it prints output that cannot be checked; the answer is then checked against the expected format. Limits: hooks, MCP servers, and rules (`GEMINI.md`, `AGENTS.md`) that you set up in your own `~/.gemini` still load and run as in any `agy` session, and hooks receive the conversation, which includes the file contents. A web search the model starts may be sent before the run is aborted. Each run is saved as a conversation in `~/.gemini/antigravity-cli`. Sign in with a personal Google account: a Google Cloud project sign-in (pay as you go) is not detected and would bill that project.
 
 ## How analysis works
 
@@ -81,7 +82,8 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - Node.js 20 or later
 - One agent CLI:
   - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT, or
-  - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated.
+  - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated, or
+  - [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) signed in with a personal Google account. Tested with 1.5.27. Its installer adds its folder to `PATH` in your shell profile.
 - macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex and with Claude Code.
 
 ## Contributing

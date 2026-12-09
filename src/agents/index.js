@@ -1,3 +1,4 @@
+import { createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, requireAntigravityLogin } from './antigravity.js';
 import { createClaudeRunner, getClaudeLoginStatus, loginClaude, requireClaudeSubscription } from './claude.js';
 import { createCodexRunner, getCodexLoginStatus, loginCodex, requireChatGptLogin } from './codex.js';
 
@@ -39,6 +40,16 @@ export const AGENTS = Object.freeze({
     loginSuccessMessage: 'Claude Code is logged in with your Claude subscription.',
     dataNotice: 'Sending the file contents to Claude Code with your Claude subscription. Anthropic processes them in the cloud.',
     getLoginStatus: loginStatus(getClaudeLoginStatus, { label: 'Claude Code', method: 'subscription', account: 'a Claude subscription' }),
+  }),
+  antigravity: Object.freeze({
+    label: 'Antigravity CLI',
+    supportsDeviceAuth: false,
+    login: loginAntigravity,
+    requireLogin: requireAntigravityLogin,
+    createRunner: createAntigravityRunner,
+    loginSuccessMessage: 'Antigravity CLI is signed in with your Google account.',
+    dataNotice: 'Sending the file contents to Antigravity CLI with your Google account. Google processes them in the cloud.',
+    getLoginStatus: loginStatus(getAntigravityLoginStatus, { label: 'Antigravity CLI', method: 'google', account: 'a Google account' }),
   }),
 });
 

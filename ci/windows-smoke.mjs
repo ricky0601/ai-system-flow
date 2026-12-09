@@ -1,12 +1,14 @@
 // Runs on a Windows CI runner. Exercises the real spawn paths for Codex: the npm
 // shim entry run with Node, the shell fallback for other .cmd shims, stopping a
 // hung run, and the actual @openai/codex package when it is installed. Claude
-// Code is checked for argument quoting, refused wrappers, and stopping.
+// Code and the Antigravity CLI are checked for argument quoting, which
+// executables are run, and stopping.
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { antigravityArgs, createAntigravityRunner, getAntigravityLoginStatus, resolveAntigravityCommand } from '../src/agents/antigravity.js';
 import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, resolveClaudeCommand } from '../src/agents/claude.js';
 import { codexExecArgs, createCodexRunner, getCodexLoginStatus, resolveCodexCommand } from '../src/agents/codex.js';
 
@@ -89,6 +91,37 @@ await new Promise((resolve) => setTimeout(resolve, 1500));
 const claudePid = Number(await readFile(claudePidFile, 'utf8'));
 assert.throws(() => process.kill(claudePid, 0), { code: 'ESRCH' }, 'hung claude process was stopped');
 console.log('ok - claude timeout stops the process tree');
+
+// agy is started without a shell: its JSON settings and schema must reach it
+// unchanged, and the prompt arrives as one stream-json line on stdin.
+const fakeAgy = fileURLToPath(new URL('./fake-agy.mjs', import.meta.url));
+const agyCommand = { command: process.execPath, prefixArgs: [fakeAgy], shell: false };
+assert.deepEqual(await getAntigravityLoginStatus({ command: agyCommand }), { loggedIn: true, method: 'google' }, 'agy: login status');
+const agySchema = { type: 'object', properties: { args: { type: 'array', items: { type: 'string', description: 'say "hi" & <bye> 100% ^ |' } }, input: { type: 'string' }, env: { type: 'object' } }, required: ['args', 'input', 'env'] };
+const agyRun = await createAntigravityRunner({ command: agyCommand })({ prompt, schema: agySchema });
+assert.deepEqual(agyRun.output.args, antigravityArgs({ schema: agySchema }), 'agy: arguments survive quoting');
+assert.equal(JSON.parse(agyRun.output.input).message.content, prompt, 'agy: prompt on stdin');
+console.log('ok - agy arguments');
+
+// Only agy.exe is run; a wrapper with the same name is not.
+const agyDir = path.join(base, 'agy bin');
+await mkdir(agyDir);
+await writeFile(path.join(agyDir, 'agy.cmd'), '@echo off\r\nexit /b 9\r\n');
+process.env.PATH = agyDir;
+assert.equal(resolveAntigravityCommand(), null, 'agy: wrapper is not run');
+await writeFile(path.join(agyDir, 'agy.exe'), '');
+assert.deepEqual(resolveAntigravityCommand(), { command: path.join(agyDir, 'agy.exe'), prefixArgs: [], shell: false }, 'agy: agy.exe on PATH');
+process.env.PATH = originalPath;
+console.log('ok - agy executable lookup');
+
+const agyPidFile = path.join(base, 'agy-hang.pid');
+process.env.FAKE_AGY_HANG = agyPidFile;
+await assert.rejects(createAntigravityRunner({ command: agyCommand, timeoutMs: 3000 })({ prompt: 'x', schema: agySchema }), /did not finish/);
+delete process.env.FAKE_AGY_HANG;
+await new Promise((resolve) => setTimeout(resolve, 1500));
+const agyPid = Number(await readFile(agyPidFile, 'utf8'));
+assert.throws(() => process.kill(agyPid, 0), { code: 'ESRCH' }, 'hung agy process was stopped');
+console.log('ok - agy timeout stops the process tree');
 
 // The real package, when CI installed it: found and runnable, but not logged in.
 process.env.PATH = originalPath;
