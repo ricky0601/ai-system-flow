@@ -261,7 +261,9 @@ export function createAntigravityRunner({ timeoutMs = 15 * 60_000, command, mode
   };
 }
 
-function describeFailure(error, stderr) {
+function describeFailure(reported, stderr) {
+  // The error comes from agent output: anything but text is left to stderr.
+  const error = typeof reported === 'string' ? reported : undefined;
   const detail = `${error ?? ''}\n${stderr}`;
   if (/quota|rate limit|limit reached|resource.?exhausted|\b429\b/i.test(detail)) return `${LABEL} usage limit reached. Try again later or check your Antigravity plan.`;
   if (/sign in|not signed|authenticat|\b401\b|unauthorized/i.test(detail)) return `${LABEL} authentication failed. Run "ai-system-flow agent login".`;
