@@ -42,9 +42,26 @@ test('refuses schemas it cannot fully check', () => {
   assert.match(schemaProblem({ type: 'string', pattern: 'x' }, 'x'), /unsupported schema keyword "pattern"/);
   assert.match(schemaProblem({ type: 'null' }, null), /unsupported schema type "null"/);
   assert.match(schemaProblem({ type: 'object', additionalProperties: { type: 'string' } }, {}), /unsupported schema for additionalProperties/);
+  assert.match(schemaProblem({ enum: [{ x: 1 }] }, { x: 1 }), /unsupported schema for enum/);
+  assert.match(schemaProblem({ enum: [['a']] }, ['a']), /unsupported schema for enum/);
+  assert.match(schemaProblem({ enum: 'a' }, 'a'), /unsupported schema for enum/);
+  assert.match(schemaProblem({ type: 'array', items: true }, []), /\$\[\]: the schema is not an object/);
   for (const type of ['constructor', '__proto__', 'toString']) {
     assert.match(schemaProblem({ type }, {}), /unsupported schema type/, type);
   }
+});
+
+test('checks numbers, booleans, primitive enums, and explicitly allowed extra properties', () => {
+  const schema = {
+    type: 'object',
+    properties: { n: { type: 'number' }, b: { type: 'boolean' }, e: { enum: ['a', 1, null] } },
+    additionalProperties: true,
+  };
+  assert.equal(schemaProblem(schema, { n: 1.5, b: false, e: null, extra: 'kept' }), null);
+  assert.equal(schemaProblem(schema, { n: Infinity }), '$.n: expected number');
+  assert.equal(schemaProblem(schema, { n: '1' }), '$.n: expected number');
+  assert.equal(schemaProblem(schema, { b: 'false' }), '$.b: expected boolean');
+  assert.equal(schemaProblem(schema, { e: '1' }), '$.e: not one of the allowed values');
 });
 
 test('refuses an unsupported schema part even when the answer does not reach it', () => {
