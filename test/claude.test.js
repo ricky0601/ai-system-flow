@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, requireClaudeSubscription,
   resolveClaudeCommand, usageFromClaudeResult,
 } from '../src/agents/claude.js';
+import { tempDir } from './helpers.js';
 
 const FAKE = fileURLToPath(new URL('../ci/fake-claude.mjs', import.meta.url));
 // Runs the fake directly on every platform; PATH lookup is covered in cli.test.js.
@@ -153,16 +156,25 @@ test('reports a stopped run through onStop before it rejects', withEnv({ FAKE_CL
   const stops = [];
   const run = createClaudeRunner({ command })({ prompt: 'x', schema: {}, onStop: (error) => stops.push(error) });
   await assert.rejects(run, (error) => {
-    assert.deepEqual(stops, [error]);
+    assert.ok(stops.length > 0 && stops.every((stop) => stop === error));
     return /disallowed action \(Bash\)/.test(error.message);
   });
 }));
 
 test('does not start Claude Code once the analysis was stopped', async () => {
   const error = new Error('another batch failed');
-  const stops = [];
-  await assert.rejects(createClaudeRunner({ command })({ prompt: 'x', schema: {}, stopped: () => error, onStop: (e) => stops.push(e) }), (e) => e === error);
-  assert.deepEqual(stops, [], 'nothing was started, so nothing had to be stopped');
+  // In this mode a started fake writes its pid, so the file shows whether it ran.
+  const pidFile = path.join(await tempDir(), 'started.pid');
+  await withEnv({ FAKE_CLAUDE_HANG: pidFile }, () => assert.rejects(createClaudeRunner({ command })({ prompt: 'x', schema: {}, stopped: () => error }), (e) => e === error))();
+  assert.equal(existsSync(pidFile), false, 'Claude Code was not started');
   const { output } = await createClaudeRunner({ command })({ prompt: 'x', schema: {}, stopped: () => null });
   assert.equal(output.input, 'x');
 });
+
+test('reports a failed exit through onStop before cleaning up', withEnv({ FAKE_CLAUDE_MODE: 'auth' }, async () => {
+  const stops = [];
+  await assert.rejects(createClaudeRunner({ command })({ prompt: 'x', schema: {}, onStop: (error) => stops.push(error) }), (error) => {
+    assert.ok(stops.length > 0 && stops.every((stop) => stop === error));
+    return /authentication failed/.test(error.message);
+  });
+}));

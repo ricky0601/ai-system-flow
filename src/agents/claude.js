@@ -225,6 +225,10 @@ export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = '
         throw new AgentError(`${LABEL} finished without a structured response.`);
       }
       return { output: result.structured_output, usage: usageFromClaudeResult(result) };
+    } catch (error) {
+      // Reported before the temp folder is removed, so no other batch starts meanwhile.
+      onStop?.(error);
+      throw error;
     } finally {
       // A leftover temp folder must not replace the error that ended the run.
       await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});

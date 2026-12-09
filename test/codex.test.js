@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentError, codexExecArgs, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
+import { AgentError, codexExecArgs, createCodexRunner, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
+import { tempDir } from './helpers.js';
 
 test('runs codex directly outside Windows', () => {
   assert.deepEqual(resolveCodexCommand({ platform: 'darwin', env: {}, exists: () => false }), { command: 'codex', prefixArgs: [], shell: false });
@@ -50,4 +51,23 @@ test('reads token usage from turn.completed', () => {
   assert.deepEqual(usageFromEvent({ type: 'turn.completed', usage: { input_tokens: 120, cached_input_tokens: 20, cache_write_input_tokens: 0, output_tokens: 30, reasoning_output_tokens: 12 } }),
     { inputTokens: 120, cachedInputTokens: 20, outputTokens: 30, reasoningOutputTokens: 12 });
   assert.equal(usageFromEvent({ type: 'turn.started' }), null);
+});
+
+test('the Codex runner reports failures through onStop and starts nothing once stopped', async () => {
+  // PATH holds no Codex, so nothing real can start whatever happens.
+  const original = process.env.PATH;
+  process.env.PATH = await tempDir();
+  try {
+    const error = new Error('another batch failed');
+    await assert.rejects(createCodexRunner()({ prompt: 'x', schema: {}, stopped: () => error }), (e) => e === error);
+
+    // Without Codex the run fails, and onStop hears about it.
+    const stops = [];
+    await assert.rejects(createCodexRunner()({ prompt: 'x', schema: {}, onStop: (e) => stops.push(e) }), (e) => {
+      assert.ok(stops.length > 0 && stops.every((stop) => stop === e));
+      return /Codex CLI was not found/.test(e.message);
+    });
+  } finally {
+    process.env.PATH = original;
+  }
 });
