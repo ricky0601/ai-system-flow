@@ -8,7 +8,7 @@ For contributors; this folder is not published to npm.
 | File | Area | Summary | Date |
 |---|---|---|---|
 | [agent-claude-model-needs-usage-credits.md](agent-claude-model-needs-usage-credits.md) | agent-claude | Claude Code's account default model needed usage credits; pass a model, `sonnet` by default. | 2026-12-08 |
-| [ci-macos-jobs-stay-queued.md](ci-macos-jobs-stay-queued.md) | CI | macOS jobs stay queued with no runner; cancel and re-run. | 2026-12-08 |
+| [ci-macos-jobs-stay-queued.md](ci-macos-jobs-stay-queued.md) | CI | macOS jobs stay queued with no runner (GitHub's macOS arm64 shortage); macOS out of CI until it is fixed. | 2026-12-08 |
 
 ## Adding an entry
 
