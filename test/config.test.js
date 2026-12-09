@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AGENTS, DEFAULT_AGENT, SUPPORTED_AGENTS as REGISTERED_AGENTS } from '../src/agents/index.js';
 import { createCodexRunner, loginCodex, requireChatGptLogin } from '../src/agents/codex.js';
-import { CONFIG_FILE, ConfigError, SUPPORTED_AGENTS, defaultConfig, loadConfig, validateConfig, writeDefaultConfig } from '../src/config.js';
+import { CONFIG_FILE, ConfigError, SUPPORTED_AGENTS, defaultConfig, loadAgentSetting, loadConfig, validateConfig, writeDefaultConfig } from '../src/config.js';
 import { tempDir } from './helpers.js';
 
 test('config accepts the agents in the registry, with Codex as the default', () => {
@@ -71,4 +71,22 @@ test('accepts a model name for Claude Code only, never one that reads as a flag'
   assert.throws(() => validateConfig({ model: 'gpt-5' }), /"model" is not supported for Codex yet/);
   // An invalid agent is reported as such, even when it cannot be used as a lookup key.
   assert.throws(() => validateConfig({ agent: { toString: 0 }, model: 'opus' }), /"agent" must be one of/);
+});
+
+test('agent login and status read only the agent from the config', async () => {
+  const root = await tempDir();
+  const file = path.join(root, CONFIG_FILE);
+  assert.equal(await loadAgentSetting(root), DEFAULT_AGENT, 'no config');
+  for (const [data, agent] of [[{ agent: 'claude', port: 'x', include: 5 }, 'claude'], [{}, DEFAULT_AGENT], [{ agent: null }, DEFAULT_AGENT]]) {
+    await writeFile(file, JSON.stringify(data));
+    assert.equal(await loadAgentSetting(root), agent, JSON.stringify(data));
+  }
+  for (const data of [{ agent: 5 }, { agent: { toString: 0 } }, { agent: 'gemini' }]) {
+    await writeFile(file, JSON.stringify(data));
+    await assert.rejects(loadAgentSetting(root), /"agent" must be one of/, JSON.stringify(data));
+  }
+  // A config path that cannot be read as a file is reported, not treated as missing.
+  const dirRoot = await tempDir();
+  await mkdir(path.join(dirRoot, CONFIG_FILE));
+  await assert.rejects(loadAgentSetting(dirRoot), (error) => !(error instanceof ConfigError));
 });
