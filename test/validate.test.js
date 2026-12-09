@@ -42,4 +42,13 @@ test('refuses schemas it cannot fully check', () => {
   assert.match(schemaProblem({ type: 'string', pattern: 'x' }, 'x'), /unsupported schema keyword "pattern"/);
   assert.match(schemaProblem({ type: 'null' }, null), /unsupported schema type "null"/);
   assert.match(schemaProblem({ type: 'object', additionalProperties: { type: 'string' } }, {}), /unsupported schema for additionalProperties/);
+  for (const type of ['constructor', '__proto__', 'toString']) {
+    assert.match(schemaProblem({ type }, {}), /unsupported schema type/, type);
+  }
+});
+
+test('refuses an unsupported schema part even when the answer does not reach it', () => {
+  const schema = { type: 'object', properties: { list: { type: 'array', items: { type: 'string', pattern: 'x' } } } };
+  assert.equal(schemaProblem(schema, { list: [] }), '$.list[]: unsupported schema keyword "pattern"');
+  assert.equal(schemaProblem(schema, {}), '$.list[]: unsupported schema keyword "pattern"');
 });

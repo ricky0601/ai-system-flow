@@ -16,10 +16,14 @@ const STRIPPED_PREFIXES = ['GOOGLE_', 'AGY_LLM_GATEWAY_'];
 const ADDED_ENV = { AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
 /**
  * Session-only settings (--settings is never saved). agy has no switch that
- * removes its tools, so every file, command, MCP, and URL action is denied and
- * every other tool action needs an approval that a print-mode run cannot get.
- * modelProvider "" ignores an API-key setup in the user's settings, and
- * useG1Credits false keeps paid AI credits from being spent after the quota.
+ * removes its tools, so every file, command, MCP, and URL action is denied, and
+ * strict approval asks before other permission-checked actions, which a
+ * print-mode run cannot grant. Some tools are not covered by any setting:
+ * search_web, subagents (invoke_subagent, manage_subagents), and schedule ran
+ * without approval under these settings with agy 1.5.27. Only the event check
+ * below stops them, once their step starts. modelProvider "" ignores an API-key
+ * setup in the user's settings, and useG1Credits false keeps paid AI credits
+ * from being spent after the quota.
  */
 export const SESSION_SETTINGS = Object.freeze({
   modelProvider: '',
@@ -102,13 +106,17 @@ export function inspectAntigravityEvent(event, state, schema) {
   }
 }
 
-/** Token usage from the final result, in the same shape as Codex reports it. */
+/**
+ * Token usage from the final result, in the same shape as Codex reports it.
+ * agy's input_tokens leaves out cache_read_tokens, so they are added back.
+ */
 export function usageFromAntigravityResult(result) {
   const u = result?.usage;
   if (!u) return null;
+  const cached = Number(u.cache_read_tokens) || 0;
   return {
-    inputTokens: Number(u.input_tokens) || 0,
-    cachedInputTokens: Number(u.cache_read_tokens) || 0,
+    inputTokens: (Number(u.input_tokens) || 0) + cached,
+    cachedInputTokens: cached,
     outputTokens: Number(u.output_tokens) || 0,
     reasoningOutputTokens: Number(u.thinking_tokens) || 0,
   };
@@ -132,11 +140,36 @@ export function resolveAntigravityCommand({ platform = process.platform, env = p
 
 // The quota report needs a Google account session: it fails when nobody is
 // signed in, and the session settings keep an API-key setup from answering.
-const STATUS_ARGS = ['-p', '/usage', '--output-format', 'json', '--settings', JSON.stringify({ modelProvider: '' })];
+// disableSlashCommands false keeps a user setting from sending /usage to the
+// model as a chat message.
+const STATUS_ARGS = ['-p', '/usage', '--output-format', 'json', '--settings', JSON.stringify({ modelProvider: '', disableSlashCommands: false })];
+// The report is fetched from the backend; a locked keyring or a stalled request
+// must not hang "agent status" or "start".
+const STATUS_TIMEOUT_MS = 2 * 60_000;
+// Interactive sign-in also ignores a saved API-key provider, which would
+// otherwise stop agy at startup once GEMINI_API_KEY is removed.
+const LOGIN_ARGS = ['--settings', JSON.stringify({ modelProvider: '' })];
+
+/**
+ * Runs fn(workDir) with a new empty folder that is removed afterwards. Every agy
+ * launch uses one, so the analyzed project's .agents/, AGENTS.md, and GEMINI.md
+ * are never in agy's workspace.
+ */
+async function inEmptyFolder(fn) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
+  try {
+    const workDir = path.join(dir, 'empty');
+    await mkdir(workDir);
+    return await fn(workDir);
+  } finally {
+    // A leftover temp folder must not replace the result or error of the run.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
 
 /** method is 'google' when agy answers the quota report for a signed-in Google account. */
-export async function getAntigravityLoginStatus({ command } = {}) {
-  const { code, stdout } = await runAgy(STATUS_ARGS, { command });
+export async function getAntigravityLoginStatus({ command, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
+  const { code, stdout } = await inEmptyFolder((cwd) => runAgy(STATUS_ARGS, { command, cwd, timeoutMs }));
   let report;
   try {
     report = JSON.parse(stdout);
@@ -154,7 +187,7 @@ export async function requireAntigravityLogin({ command } = {}) {
 
 export async function loginAntigravity({ command } = {}) {
   process.stderr.write(`Starting ${LABEL}. Sign in with your Google account, then type /exit to return.\n`);
-  const { code } = await runAgy([], { command, inherit: true });
+  const { code } = await inEmptyFolder((cwd) => runAgy(LOGIN_ARGS, { command, cwd, inherit: true }));
   if (code !== 0) throw new AgentError(`${LABEL} login did not complete.`);
 }
 
