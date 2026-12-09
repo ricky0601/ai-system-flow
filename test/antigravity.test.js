@@ -174,6 +174,12 @@ test('distinguishes an unverified quota response from sign-out', async () => {
   }
 });
 
+test('sign-in and the login check reach agy without API keys, cloud credentials, or a gateway', withEnv({ GEMINI_API_KEY: 'k', AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
+  // The fake refuses either launch when one of these arrives.
+  assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
+  await loginAntigravity({ command });
+}));
+
 test('stops a hung login check instead of waiting forever', async () => {
   const pidFile = path.join(await tempDir(), 'status.pid');
   await withEnv({ FAKE_AGY_HANG: pidFile }, () => assert.rejects(getAntigravityLoginStatus({ command, timeoutMs: 1000 }), /did not finish/))();
@@ -254,13 +260,13 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     ['invalid', /does not match the expected format \(\$: missing "input"\)/],
     ['quota', /usage limit reached/],
     ['badmodel', /exited with an error: invalid model selection/],
+    ['objecterror', /exited with an error: backend unavailable/],
     ['noresult', /exited with an error/],
     ['exiterror', /exited with an error/],
     ['nostructured', /finished without a structured response/],
     ['falsyresult', /result that cannot be checked/],
     ['afterresult', /event after its result/],
   ]) {
-    ['objecterror', /exited with an error: backend unavailable/],
     await withEnv({ FAKE_AGY_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: SCHEMA }), pattern, mode))();
   }
 });
