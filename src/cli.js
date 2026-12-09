@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AGENTS } from './agents/index.js';
+import { AgentInterruptedError } from './agents/process.js';
 import { analyzeProject, ANALYSIS_VERSION, formatDuration } from './analyze.js';
 import { createFileCache } from './cache.js';
 import { CONFIG_FILE, loadAgentSetting, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
@@ -58,7 +59,7 @@ export async function main(argv, { cwd = process.cwd(), out = console.log, err =
       return 1;
     }
     err(`Error: ${error.message}`);
-    return 1;
+    return error instanceof AgentInterruptedError ? error.exitCode : 1;
   }
 }
 
