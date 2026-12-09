@@ -68,4 +68,13 @@ test('refuses an unsupported schema part even when the answer does not reach it'
   const schema = { type: 'object', properties: { list: { type: 'array', items: { type: 'string', pattern: 'x' } } } };
   assert.equal(schemaProblem(schema, { list: [] }), '$.list[]: unsupported schema keyword "pattern"');
   assert.equal(schemaProblem(schema, {}), '$.list[]: unsupported schema keyword "pattern"');
+  // Malformed property lists fail the same way whether or not the answer is an object.
+  const nested = (inner) => ({ type: 'object', properties: { inner } });
+  for (const answer of [{}, 'x']) {
+    assert.equal(schemaProblem(nested({ type: 'object', required: 'ab' }), answer), '$.inner: unsupported schema for required');
+    assert.equal(schemaProblem(nested({ type: 'object', required: {} }), answer), '$.inner: unsupported schema for required');
+    assert.equal(schemaProblem(nested({ type: 'object', required: [1] }), answer), '$.inner: unsupported schema for required');
+    assert.equal(schemaProblem(nested({ type: 'object', properties: null }), answer), '$.inner: unsupported schema for properties');
+    assert.equal(schemaProblem(nested({ type: 'object', properties: [] }), answer), '$.inner: unsupported schema for properties');
+  }
 });
