@@ -233,6 +233,15 @@ test('Antigravity login persists for subsequent status and start commands', { sk
     const saved = JSON.parse(await readFile(path.join(cwd, '.ai-system-flow', 'analysis.json'), 'utf8'));
     assert.equal(saved.version, ANALYSIS_VERSION);
     assert.deepEqual(saved.agent, { type: 'antigravity' });
+    // The fake cites the first source line it was sent, so a verified citation
+    // proves the scanned file reached agy and survived the evidence check.
+    assert.deepEqual(saved.components.map((component) => component.id), ['module:source', 'external:runtime']);
+    const [dependency] = saved.dependencies;
+    assert.equal(dependency.status, 'verified');
+    assert.deepEqual(saved.evidence[dependency.evidence[0]], {
+      ...saved.evidence[dependency.evidence[0]], file: 'app.js', line: 1, quote: 'export const value = 1;',
+    });
+    assert.equal(saved.flows[0].steps[0].status, 'verified');
   } finally {
     blocker.close();
   }
