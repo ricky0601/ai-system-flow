@@ -95,6 +95,13 @@ if (args.includes('usage')) {
       event: 'init',
       conversation_id: id,
       init: {
+    if (mode === 'objecterror') {
+      // An error that is not text; the diagnostic falls back to stderr.
+      process.stderr.write('backend unavailable\n');
+      print({ event: 'result', result: { conversation_id: '', status: 'ERROR', response: '', error: { toString: null }, num_turns: 0 } });
+      process.exitCode = 1;
+      return;
+    }
         cwd: process.cwd(),
         tools: ['ask_permission', 'run_command', 'view_file', 'search_web'],
         permission_mode: mode === 'unlocked' ? 'request-review' : session.toolPermission,

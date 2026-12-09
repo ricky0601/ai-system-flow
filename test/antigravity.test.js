@@ -260,6 +260,7 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     ['falsyresult', /result that cannot be checked/],
     ['afterresult', /event after its result/],
   ]) {
+    ['objecterror', /exited with an error: backend unavailable/],
     await withEnv({ FAKE_AGY_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: SCHEMA }), pattern, mode))();
   }
 });
