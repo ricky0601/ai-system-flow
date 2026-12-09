@@ -3,26 +3,74 @@ name: publish
 # Publishes to npm when a version tag is pushed (npm version patch && git push --follow-tags).
 # Authentication is npm trusted publishing (OIDC): no npm token is stored, and
 # provenance is attached automatically because the repository is public.
-# Every npm version gets a GitHub release: a draft is created before npm publish
-# and made public only after it succeeds, so neither exists without the other.
+#
+# Every npm version gets a GitHub release, in three jobs:
+#   release-draft    checks the version and creates a draft release
+#   publish          runs the tests and publishes to npm
+#   release-publish  makes the draft public and marks it latest
+# A failed publish leaves only an invisible draft. Re-running is safe at any
+# point: an existing release is kept, a version already on npm is not published
+# again, and a release that is already public is left as it is.
+# The jobs with a write token run only gh: no checkout, no npm, no actions.
 on:
   push:
     tags:
       - 'v*'
 
-permissions:
-  contents: write # create the GitHub release
-  id-token: write
+permissions: {}
 
 concurrency:
   group: publish
   cancel-in-progress: false
 
 jobs:
-  publish:
+  release-draft:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Check the version
+        run: |
+          version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_REF_NAME" --jq .content | base64 -d | jq -r .version)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json $version"
+            exit 1
+          fi
+          case "$version" in
+            *-*) echo "Prerelease versions are not published by this workflow."; exit 1 ;;
+          esac
+          # Equal is allowed so that a re-run after a successful publish can finish the release.
+          latest=$(curl -fsS https://registry.npmjs.org/ai-system-flow/latest | jq -r .version)
+          if [ "$(printf '%s\n%s\n' "$latest" "$version" | sort -V | head -n 1)" != "$latest" ]; then
+            echo "$version is lower than the latest version on npm ($latest)."
+            exit 1
+          fi
+      - name: Create a draft GitHub release
+        run: |
+          # Fails, instead of reading as "no release", when the lookup itself fails.
+          release=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate \
+            --jq '.[] | select(.tag_name == $ENV.GITHUB_REF_NAME) | if .prerelease then "prerelease" else "found" end')
+          case "$release" in
+            '')
+              gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
+                --title "ai-system-flow ${GITHUB_REF_NAME#v}" ;;
+            found) echo "Release $GITHUB_REF_NAME already exists; keeping it." ;;
+            *) echo "Release $GITHUB_REF_NAME is marked as a prerelease; it cannot become latest."; exit 1 ;;
+          esac
+
+  publish:
+    needs: release-draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
@@ -38,20 +86,32 @@ jobs:
             exit 1
           fi
       - run: npm test
-      - name: Create a draft GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+      - name: Publish to npm unless this version is already there
         run: |
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-            echo "Release $GITHUB_REF_NAME already exists; keeping it."
+          version=$(node -p "require('./package.json').version")
+          # Only a confirmed existing version is skipped (a re-run after a
+          # successful publish); if the lookup fails, npm publish decides.
+          if [ "$(npm view "ai-system-flow@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "ai-system-flow@$version is already on npm; not publishing it again."
           else
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes \
-              --title "ai-system-flow ${GITHUB_REF_NAME#v}"
+            npm publish
           fi
-      - run: npm publish
-      - name: Publish the GitHub release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+
+  release-publish:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Make the GitHub release public
+        run: |
+          draft=$(gh api "repos/$GH_REPO/releases?per_page=100" --paginate \
+            --jq '.[] | select(.tag_name == $ENV.GITHUB_REF_NAME) | .draft')
+          case "$draft" in
+            true) gh release edit "$GITHUB_REF_NAME" --draft=false --latest ;;
+            false) echo "Release $GITHUB_REF_NAME is already public; leaving it as it is." ;;
+            *) echo "No release found for $GITHUB_REF_NAME."; exit 1 ;;
+          esac
