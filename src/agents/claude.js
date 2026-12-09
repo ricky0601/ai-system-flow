@@ -23,6 +23,11 @@ const ALLOWED_BLOCK_TYPES = new Set(['text', 'thinking', 'redacted_thinking', 't
 // checks below do not see.
 const MESSAGE_EVENTS = new Set(['assistant', 'user']);
 const OTHER_EVENTS = new Set(['system', 'rate_limit_event', 'result']);
+// System events that only report progress. Claude Code has many more (tasks,
+// memory, plugins, hooks, local commands, ...); none should occur in this
+// session, so any other subtype stops the run.
+const SYSTEM_SUBTYPES = new Set(['init', 'status', 'api_retry', 'compact_boundary', 'informational', 'notification', 'thinking_tokens', 'turn_duration']);
+const succeeded = (result) => result?.subtype === 'success' && result.is_error === false;
 const NOT_INSTALLED = 'Claude Code was not found. Install it from https://code.claude.com and run "ai-system-flow agent login".';
 const SHIM_ONLY = 'Claude Code was found only as a claude.cmd wrapper, which cannot be started safely with JSON arguments. Install Claude Code with the native installer from https://code.claude.com or with npm.';
 
@@ -70,14 +75,22 @@ export function inspectClaudeEvent(event, state = {}) {
   if (!MESSAGE_EVENTS.has(type) && !OTHER_EVENTS.has(type)) {
     throw new AgentError(`${LABEL} printed an event that cannot be checked (${typeof type === 'string' ? type : 'no type'}). The analysis was stopped.`);
   }
-  // An answer that arrives before the setup was checked is not accepted; an
-  // error result still fails the run with its own message.
-  if (type === 'result' && !state.initialized && !event.is_error) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
+  if (type === 'result') {
+    // One answer per run, and only after the setup was checked; an error result
+    // still fails the run with its own message.
+    if (state.result) throw new AgentError(`${LABEL} reported more than one result. The analysis was stopped.`);
+    state.result = true;
+    if (!state.initialized && succeeded(event)) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
+  }
   if (type === 'system') {
-    if (typeof event.subtype === 'string' && event.subtype.startsWith('hook_')) {
-      throw new AgentError(`${LABEL} ran a hook (${event.hook_name ?? event.subtype}). The analysis was stopped.`);
+    const subtype = typeof event.subtype === 'string' ? event.subtype : '';
+    if (subtype.includes('hook')) {
+      throw new AgentError(`${LABEL} ran a hook (${event.hook_name ?? subtype}). The analysis was stopped.`);
     }
-    if (event.subtype === 'init') {
+    if (!SYSTEM_SUBTYPES.has(subtype)) {
+      throw new AgentError(`${LABEL} printed an event that cannot be checked (system ${subtype || 'without a subtype'}). The analysis was stopped.`);
+    }
+    if (subtype === 'init') {
       checkInit(event);
       state.initialized = true;
     }
@@ -217,7 +230,7 @@ export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = '
           if (event?.type === 'result') result = event;
         },
       });
-      if (code !== 0 || !result || result.is_error || result.subtype !== 'success') {
+      if (code !== 0 || !succeeded(result)) {
         throw new AgentError(describeFailure(result?.result ?? result?.errors?.join(' ') ?? lastError, stderr, result?.subtype, model));
       }
       if (!state.initialized) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
