@@ -1,7 +1,7 @@
 // Stands in for the Antigravity CLI (agy) in tests and the Windows smoke test:
 // records how it was called and plays back the stream-json events selected by
 // FAKE_AGY_MODE. The shapes follow real agy 1.5.27 output.
-import { existsSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -113,6 +113,12 @@ if (args.includes('usage')) {
   process.stdin.on('data', (chunk) => { input += chunk; });
   process.stdin.on('end', () => {
     const mode = process.env.FAKE_AGY_MODE ?? 'ok';
+    if (mode === 'replay') {
+      // Plays back a recorded real agy run as is, whatever the arguments were.
+      const { events } = JSON.parse(readFileSync(new URL('../test/fixtures/agy-transcript.json', import.meta.url), 'utf8'));
+      for (const event of events) print(event);
+      return;
+    }
     const schema = JSON.parse(value('--json-schema'));
     if (mode === 'badmodel') {
       print({ event: 'result', result: { conversation_id: '', status: 'ERROR', response: '', error: 'invalid model selection: model x is not recognized', num_turns: 0, usage: { ...usage, input_tokens: 0 } } });

@@ -40,7 +40,7 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/server.js` | Local HTTP server for `web/` and `/api/analysis`. |
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
-| `ci/` | Windows smoke test and the fake Codex and Claude Code CLIs it drives. Not published. |
+| `ci/` | Windows smoke test, the fake Codex, Claude Code, and agy CLIs it drives, and the agy transcript recorder. Not published. |
 | `docs/troubleshooting/` | One file per CI or development problem, in a fixed format; see its `README.md`. Not published. |
 
 ## Invariants
@@ -132,6 +132,10 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   never with a real login in CI.
 - Tests must pass on Windows: no POSIX-only paths, no reliance on file modes or symlink support
   without a guard.
+- `test/fixtures/agy-transcript.json` is a recorded real agy run made with the current
+  `SESSION_SETTINGS` and extraction schema. Its test fails once either changes. Re-record it
+  locally with a signed-in agy: `node ci/record-agy-transcript.mjs [path to agy]` (one model call,
+  synthetic project file).
 
 ## Git and releases
 
