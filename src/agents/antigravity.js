@@ -138,11 +138,9 @@ export function resolveAntigravityCommand({ platform = process.platform, env = p
   return null;
 }
 
-// The quota report needs a Google account session: it fails when nobody is
-// signed in, and the session settings keep an API-key setup from answering.
-// disableSlashCommands false keeps a user setting from sending /usage to the
-// model as a chat message.
-const STATUS_ARGS = ['-p', '/usage', '--output-format', 'json', '--settings', JSON.stringify({ modelProvider: '', disableSlashCommands: false })];
+// The standalone quota command does not send a model prompt. agy 1.5.27
+// accepts the session settings before the subcommand, not after it.
+const STATUS_ARGS = ['--settings', JSON.stringify({ modelProvider: '', useG1Credits: false }), 'usage', '--json'];
 // The report is fetched from the backend; a locked keyring or a stalled request
 // must not hang "agent status" or "start".
 const STATUS_TIMEOUT_MS = 2 * 60_000;
@@ -169,15 +167,20 @@ async function inEmptyFolder(fn) {
 
 /** method is 'google' when agy answers the quota report for a signed-in Google account. */
 export async function getAntigravityLoginStatus({ command, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
-  const { code, stdout } = await inEmptyFolder((cwd) => runAgy(STATUS_ARGS, { command, cwd, timeoutMs }));
+  const { code, stdout, stderr } = await inEmptyFolder((cwd) => runAgy(STATUS_ARGS, { command, cwd, timeoutMs }));
   let report;
   try {
     report = JSON.parse(stdout);
   } catch {
+    // A signed-out CLI can report only on stderr, without JSON.
+  }
+  if (code === 0 && report?.status === 'SUCCESS' && report.command?.name === 'usage' && report.num_turns === 0) {
+    return { loggedIn: true, method: 'google' };
+  }
+  if (code !== 0 && [stderr, report?.error].some((text) => typeof text === 'string' && /please sign in to view account usage/i.test(text))) {
     return { loggedIn: false, method: null };
   }
-  if (code !== 0 || report?.status !== 'SUCCESS' || report.command?.name !== 'usage') return { loggedIn: false, method: null };
-  return { loggedIn: true, method: 'google' };
+  throw new AgentError(`ai-system-flow could not verify ${LABEL} sign-in. Check "agy usage --json" with a Google account and try again.`);
 }
 
 export async function requireAntigravityLogin({ command } = {}) {
