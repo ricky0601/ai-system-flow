@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { analyzeProject, ANALYSIS_VERSION } from '../src/analyze.js';
+import { AGENTS } from '../src/agents/index.js';
 import {
   antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
   loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
@@ -43,6 +46,7 @@ test('runs agy with stream-json on stdin, the schema, locked session settings, a
   assert.equal(settings.toolPermission, 'strict');
   assert.equal(settings.modelProvider, '', 'an API-key provider in the user settings is ignored');
   assert.equal(settings.useG1Credits, false, 'paid AI credits are never used');
+  assert.equal(settings.agentMode, '', 'a saved agent mode is reset');
   assert.equal(settings.allowNonWorkspaceAccess, false);
   assert.equal(settings.enableTerminalSandbox, true);
   assert.equal(settings.disableSlashCommands, true);
@@ -58,7 +62,10 @@ test('runs agy with stream-json on stdin, the schema, locked session settings, a
 });
 
 test('strips API keys, Application Default Credentials, Google Cloud settings, and gateways, and turns off auto-update', () => {
-  const env = antigravityEnv({ PATH: 'p', GEMINI_API_KEY: 'k', gemini_api_key: 'k', AGY_ADC_AUTH: 'true', GOOGLE_API_KEY: 'g', GOOGLE_CLOUD_PROJECT: 'x', AGY_LLM_GATEWAY_URL: 'u', HOME: 'h' });
+  const env = antigravityEnv({
+    PATH: 'p', GEMINI_API_KEY: 'k', gemini_api_key: 'k', AGY_ADC_AUTH: 'true', GOOGLE_API_KEY: 'g', GOOGLE_CLOUD_PROJECT: 'x',
+    GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u', AGY_CLI_DISABLE_AUTO_UPDATE: 'false', HOME: 'h',
+  });
   assert.deepEqual(env, { PATH: 'p', HOME: 'h', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' });
 });
 
@@ -88,12 +95,19 @@ test('stops the run when the session is not locked or does more than answer', ()
     [{ event: 'assistant' }, state, /event that cannot be checked \(assistant\)/],
     [{}, state, /event that cannot be checked \(no type\)/],
     [{ event: 'result', result: { status: 'SUCCESS' } }, {}, /did not report its session setup/],
+    ...[undefined, null, false, 0, '', []].map((result) => [{ event: 'result', result }, {}, /result that cannot be checked/]),
   ];
   for (const [event, at, pattern] of stops) assert.throws(() => inspectAntigravityEvent(event, at, SCHEMA), pattern, JSON.stringify(event));
   // An error result before the setup is left to the runner, which reports its message.
   inspectAntigravityEvent({ event: 'result', result: { status: 'ERROR', error: 'bad model' } }, {}, SCHEMA);
   inspectAntigravityEvent({ event: 'result', result: { status: 'SUCCESS' } }, state, SCHEMA);
   assert.throws(() => inspectAntigravityEvent({ event: 'result', result: { status: 'SUCCESS' } }, state, SCHEMA), /more than one result/);
+  assert.throws(() => inspectAntigravityEvent(step({ step_type: 'finish' }), state, SCHEMA), /event after its result/);
+  // A result that cannot be checked still ends the stream.
+  const falsy = {};
+  inspectAntigravityEvent(INIT, falsy, SCHEMA);
+  assert.throws(() => inspectAntigravityEvent({ event: 'result', result: false }, falsy, SCHEMA), /result that cannot be checked/);
+  assert.throws(() => inspectAntigravityEvent({ event: 'result', result: { status: 'SUCCESS' } }, falsy, SCHEMA), /more than one result/);
 });
 
 test('reads token usage from the result, adding the cached input agy leaves out of input_tokens', () => {
@@ -103,6 +117,11 @@ test('reads token usage from the result, adding the cached input agy leaves out 
     { inputTokens: 30492, cachedInputTokens: 30214, outputTokens: 4, reasoningOutputTokens: 0 },
   );
   assert.equal(usageFromAntigravityResult({}), null);
+  // Counts that are not plain token numbers are left out instead of throwing.
+  assert.deepEqual(
+    usageFromAntigravityResult({ usage: { input_tokens: { toString: null }, output_tokens: -1, thinking_tokens: Infinity, cache_read_tokens: '5' } }),
+    { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 },
+  );
 });
 
 test('on Windows, runs only an agy.exe file from a fully qualified PATH folder', () => {
@@ -119,6 +138,18 @@ test('on Windows, runs only an agy.exe file from a fully qualified PATH folder',
   assert.equal(win('bin;.\\tools;D:bin;\\tools;/tools', new Map([['\\tools\\agy.exe', regular]])), null, 'relative and drive-rooted entries are skipped');
   const unc = '\\\\server\\share\\agy.exe';
   assert.equal(win('\\\\server\\share', new Map([[unc, regular]])).command, unc, 'UNC folders are fully qualified');
+  const probed = [];
+  const resolved = resolveAntigravityCommand({
+    platform: 'win32',
+    env: { Path: 'bin;.\\tools;D:bin;\\tools;C:\\locked;C:\\agy' },
+    stat: (file) => {
+      probed.push(file);
+      if (file === 'C:\\locked\\agy.exe') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      return file === 'C:\\agy\\agy.exe' ? regular : undefined;
+    },
+  });
+  assert.equal(resolved.command, 'C:\\agy\\agy.exe', 'an inaccessible entry does not mask a later executable');
+  assert.deepEqual(probed, ['C:\\locked\\agy.exe', 'C:\\agy\\agy.exe'], 'relative and drive-rooted entries are never probed');
 });
 
 test('checks Google sign-in with the dedicated JSON quota command in an empty folder', async () => {
@@ -132,7 +163,10 @@ test('checks Google sign-in with the dedicated JSON quota command in an empty fo
 });
 
 test('distinguishes an unverified quota response from sign-out', async () => {
-  for (const response of ['unavailable', 'unreadable', 'model-turn']) {
+  await withEnv({ FAKE_AGY_LOGIN: 'none-json' }, async () => {
+    assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: false, method: null }, 'sign-out reported only in JSON');
+  })();
+  for (const response of ['unavailable', 'unreadable', 'model-turn', 'not-success', 'other-command', 'exit-error']) {
     await withEnv({ FAKE_AGY_LOGIN: response }, async () => {
       await assert.rejects(requireAntigravityLogin({ command }), /could not verify Antigravity CLI sign-in/, response);
     })();
@@ -148,6 +182,20 @@ test('stops a hung login check instead of waiting forever', async () => {
 test('signs in interactively from an empty folder with the API-key provider overridden', async () => {
   // The fake refuses a sign-in that keeps a saved Gemini provider or runs in the project folder.
   await loginAntigravity({ command });
+  await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), /login did not complete/))();
+});
+
+test('an interrupted sign-in ends agy and removes its folder', { skip: process.platform === 'win32' && 'signals to the test process are not catchable on Windows' }, async () => {
+  const startedFile = path.join(await tempDir(), 'login.cwd');
+  const listeners = process.listenerCount('SIGTERM');
+  await withEnv({ FAKE_AGY_HANG: startedFile }, async () => {
+    const login = loginAntigravity({ command });
+    while (!existsSync(startedFile)) await delay(20);
+    process.kill(process.pid, 'SIGTERM');
+    await assert.rejects(login, /login did not complete/);
+  })();
+  assert.equal(existsSync(readFileSync(startedFile, 'utf8')), false, 'the sign-in folder was removed');
+  assert.equal(process.listenerCount('SIGTERM'), listeners, 'signal handling was released');
 });
 
 test('sends the prompt on stdin without API keys and returns the checked structured output', withEnv({ GEMINI_API_KEY: 'secret', AGY_ADC_AUTH: 'true', GOOGLE_CLOUD_PROJECT: 'p', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
@@ -175,10 +223,31 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     ['noresult', /exited with an error/],
     ['exiterror', /exited with an error/],
     ['nostructured', /finished without a structured response/],
+    ['falsyresult', /result that cannot be checked/],
+    ['afterresult', /event after its result/],
   ]) {
     await withEnv({ FAKE_AGY_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: SCHEMA }), pattern, mode))();
   }
 });
+
+test('keeps a checked answer when the reported token counts are malformed', withEnv({ FAKE_AGY_MODE: 'badusage' }, async () => {
+  const { usage } = await createAntigravityRunner({ command })({ prompt: 'x', schema: SCHEMA });
+  assert.deepEqual(usage, { inputTokens: 3, cachedInputTokens: 3, outputTokens: 0, reasoningOutputTokens: 1 });
+}));
+
+test('a configured antigravity agent completes an analysis through both response formats', withEnv({ FAKE_AGY_MODE: 'analysis' }, async () => {
+  const scan = {
+    root: '/tmp/shop',
+    files: [{ path: 'src/a.js', bytes: 20, lines: ['export const a = 1;'] }],
+    skipped: [],
+    totals: { files: 1, bytes: 20, skipped: 0 },
+    redactions: 0,
+  };
+  const runAgent = AGENTS.antigravity.createRunner({ command });
+  const analysis = await analyzeProject({ scan, runAgent, projectName: 'shop', agent: 'antigravity' });
+  assert.equal(analysis.version, ANALYSIS_VERSION);
+  assert.deepEqual(analysis.agent, { type: 'antigravity' });
+}));
 
 test('reports a stopped run through onStop before it rejects', withEnv({ FAKE_AGY_MODE: 'tool' }, async () => {
   const stops = [];
