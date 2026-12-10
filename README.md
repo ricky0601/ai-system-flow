@@ -26,7 +26,7 @@ If it is not signed in, you can run `npx ai-system-flow agent login` (optional):
 | Claude Code | `claude auth login --claudeai` | your Claude subscription |
 | Antigravity CLI | `agy acp --login`: open the printed link and paste the code back | a personal Google account, not a Google Cloud project (the check confirms quota access, not the account type, so a Cloud project sign-in is not detected and may bill that project) |
 
-You can also run these commands yourself. Run them from a folder outside the project, so the project's own agent configuration is not loaded, and for agy in a shell where none of `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_*`, and `AGY_LLM_GATEWAY_*` is set.
+You can also run these commands yourself. Run them from a folder outside the project, so the project's own agent configuration is not loaded, and for agy in a shell where none of `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_*`, and `AGY_LLM_GATEWAY_*` is set. On Windows, `agent login` does not start Codex through a `codex.cmd` wrapper other than the one npm installs, since that needs a shell; run `codex login` yourself in that case.
 
 Or install the command once with `npm install -g ai-system-flow` and drop the `npx`. Installing it as a project dependency is not needed: it adds nothing to your `package.json`.
 
