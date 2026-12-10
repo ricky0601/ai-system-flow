@@ -45,10 +45,10 @@ jobs:
           case "$version" in
             *-*) echo "Prerelease versions are not published by this workflow."; exit 1 ;;
           esac
-          # jq -e fails unless the whole value is a stable x.y.z version (\A and
-          # \z: ^ and $ would also match at a newline); the registry text itself
-          # is not printed to the log.
-          if ! latest=$(curl -fsS https://registry.npmjs.org/ai-system-flow/latest | jq -er '.version | select(type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"))'); then
+          # jq -s -e fails unless the response is exactly one JSON value whose
+          # whole version is a stable x.y.z (\A and \z: ^ and $ would also match
+          # at a newline); the registry text itself is not printed to the log.
+          if ! latest=$(curl -fsS https://registry.npmjs.org/ai-system-flow/latest | jq -ser 'select(length == 1) | .[0].version | select(type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"))'); then
             echo "Could not read the latest version of ai-system-flow on npm."
             exit 1
           fi
