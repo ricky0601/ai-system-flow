@@ -10,6 +10,7 @@ const id = 'c3b66b04-872b-4fbe-a3a4-058a026ef20a';
 // As in agy's own output, input_tokens leaves out cache_read_tokens.
 const usage = { input_tokens: 7, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 3, total_tokens: 11 };
 const settings = () => JSON.parse(value('--settings') ?? '{}');
+// When set, the account counts as signed in once this file exists.
 const signInFile = process.env.FAKE_AGY_SIGN_IN_FILE;
 const signedIn = () => !signInFile || existsSync(signInFile);
 // Every launch must happen in an empty folder, never in the analyzed project.
@@ -95,19 +96,6 @@ if (args.length === 1 && args[0] === '--version') {
     });
     if (login === 'exit-error') process.exitCode = 1;
   }
-} else if (!args.includes('--input-format') && !args.includes('-p')) {
-  // Interactive sign-in: a saved API-key provider would stop agy at startup.
-  if (settings().modelProvider !== '') refuse('interactive sign-in without the provider override');
-  else if (!emptyFolder()) refuse('interactive sign-in outside an empty folder');
-  else if (leakedEnv()) refuse(`interactive sign-in with ${leakedEnv()} set`);
-  else if (process.env.FAKE_AGY_LOGIN === 'fail') process.exitCode = 1;
-  else if (process.env.FAKE_AGY_HANG) {
-    // A stubborn sign-in keeps running after SIGINT and SIGTERM.
-    if (process.env.FAKE_AGY_STUBBORN) for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => {});
-    writeFileSync(process.env.FAKE_AGY_HANG, process.cwd());
-    setInterval(() => {}, 1000);
-  }
-  else if (signInFile && process.env.FAKE_AGY_LOGIN !== 'none') writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
 } else if (!signedIn()) {

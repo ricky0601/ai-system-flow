@@ -77,7 +77,7 @@ export async function loadConfig(root) {
 }
 
 /**
- * The configured agent, for "agent login" and "agent status": they need no
+ * The configured agent, for "agent status": it needs no
  * other setting, so the rest of the config is not validated. Without a config
  * file this is the default agent.
  */

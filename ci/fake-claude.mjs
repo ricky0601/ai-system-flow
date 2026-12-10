@@ -16,8 +16,6 @@ if (command === 'auth status --json') {
       : { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' });
   // 'failing' looks like a subscription but the command fails.
   process.exitCode = login === 'none' || login === 'failing' ? 1 : 0;
-} else if (command === 'auth login --claudeai') {
-  process.exitCode = 0;
 } else if (args[0] !== '-p') {
   process.exitCode = 99;
 } else if (process.env.FAKE_CLAUDE_HANG) {

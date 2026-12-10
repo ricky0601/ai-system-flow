@@ -23,7 +23,7 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | Path | Responsibility |
 |---|---|
 | `bin/ai-system-flow.js` | Entry point; calls `main` in `src/cli.js`. |
-| `src/cli.js` | Commands (`init`, `agent login`, `agent status`, `start`), help text, saving `.ai-system-flow/analysis.json`. |
+| `src/cli.js` | Commands (`init`, `agent status`, `start`), help text, saving `.ai-system-flow/analysis.json`. |
 | `src/config.js` | `ai-system-flow.config.json` defaults and validation, default excludes, supported agents and languages. |
 | `src/scan.js`, `src/gitignore.js` | Reading the project folder: include/exclude, `.gitignore`, secret skipping and redaction, generated/minified detection. |
 | `src/batches.js` | Splits files into agent batches with hash-anchored boundaries (stable under small edits). |
@@ -32,11 +32,11 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/validate.js` | Checks agent output against the JSON Schema subset in `src/schemas.js`, for agents that do not enforce it. |
 | `src/analyze.js` | The pipeline: batches → extraction → verified facts → synthesis → final analysis, with cache and metrics. |
 | `src/cache.js` | Content-keyed file cache in `.ai-system-flow/cache`. |
-| `src/agents/index.js` | Agent registry: login, status, runner, and messages per supported agent id. |
+| `src/agents/index.js` | Agent registry: sign-in check, status, runner, and messages per supported agent id. |
 | `src/agents/process.js` | Shared agent process spawning: timeout, process-tree stop, Windows quoting. |
-| `src/agents/codex.js` | Everything Codex-specific: arguments, login, command resolution, event inspection. |
-| `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, login, command resolution, event inspection. |
-| `src/agents/antigravity.js` | Everything Antigravity CLI (`agy`)-specific: session settings, login, command resolution, event inspection. |
+| `src/agents/codex.js` | Everything Codex-specific: arguments, sign-in check, command resolution, event inspection. |
+| `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, sign-in check, command resolution, event inspection. |
+| `src/agents/antigravity.js` | Everything Antigravity CLI (`agy`)-specific: session settings, sign-in check, command resolution, event inspection. |
 | `src/server.js` | Local HTTP server for `web/` and `/api/analysis`. |
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
@@ -66,8 +66,8 @@ Do not weaken these without an explicit decision recorded in the commit message.
     subscription login.
   - The Antigravity CLI cannot remove its tools or the user's own customizations. Analysis runs
     use `SESSION_SETTINGS` (strict approval, deny rules for file, command, MCP, and URL actions,
-    no API-key provider, no paid credits) and `--disable-slash-commands`; `agent login` and
-    `agent status` use narrower settings and are not checked this way. An analysis run is aborted
+    no API-key provider, no paid credits) and `--disable-slash-commands`; `agent status` uses
+    narrower settings and is not checked this way. An analysis run is aborted
     unless `init` reports `permission_mode: strict` and the sent schema, and on any tool or
     subagent step, unknown event, or output after the result (`inspectAntigravityEvent` in
     `src/agents/antigravity.js`); the answer is checked with `src/validate.js`. The prompt is

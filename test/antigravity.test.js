@@ -9,8 +9,8 @@ import { AGENTS } from '../src/agents/index.js';
 import { AgentInterruptedError } from '../src/agents/process.js';
 import { EXTRACTION_SCHEMA } from '../src/schemas.js';
 import {
-  antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
-  loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, untestedAntigravityVersion, usageFromAntigravityResult,
+  ANTIGRAVITY_SIGN_IN, antigravityArgs, antigravityEnv, antigravityInput, antigravitySignIn, createAntigravityRunner, getAntigravityLoginStatus,
+  inspectAntigravityEvent, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, untestedAntigravityVersion, usageFromAntigravityResult,
 } from '../src/agents/antigravity.js';
 import { tempDir } from './helpers.js';
 
@@ -204,11 +204,20 @@ test('distinguishes an unverified quota response from sign-out', async () => {
   }
 });
 
-test('sign-in and the login check reach agy without API keys, cloud credentials, or a gateway', withEnv({ GEMINI_API_KEY: 'k', AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
-  // The fake refuses either launch when one of these arrives.
+test('the login check reaches agy without API keys, cloud credentials, or a gateway', withEnv({ GEMINI_API_KEY: 'k', AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
+  // The fake refuses the launch when one of these arrives.
   assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
-  await loginAntigravity({ command });
 }));
+
+test('names the sign-in command in the form each platform\'s shells accept', () => {
+  assert.equal(antigravitySignIn('darwin'), `Run agy --settings '{"modelProvider":""}', sign in with your Google account, then type /exit.`);
+  assert.equal(antigravitySignIn('win32'), [
+    'Run one of these, sign in with your Google account, then type /exit:',
+    '  Command Prompt: agy --settings "{\\"modelProvider\\":\\"\\"}"',
+    '  PowerShell:     agy --% --settings "{\\"modelProvider\\":\\"\\"}"',
+  ].join('\n'));
+  assert.equal(ANTIGRAVITY_SIGN_IN, antigravitySignIn(process.platform));
+});
 
 test('stops a hung login check instead of waiting forever', async () => {
   const pidFile = path.join(await tempDir(), 'status.pid');
@@ -216,59 +225,7 @@ test('stops a hung login check instead of waiting forever', async () => {
   assert.ok(existsSync(pidFile), 'the check was started');
 });
 
-test('signs in interactively from an empty folder with the API-key provider overridden', async () => {
-  // The fake refuses a sign-in that keeps a saved Gemini provider or runs in the project folder.
-  await loginAntigravity({ command });
-  await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), /login did not complete/))();
-});
-
 const signalsCatchable = { skip: process.platform === 'win32' && 'signals to the test process are not catchable on Windows' };
-
-// Starts a sign-in that hangs and returns it once agy is running, with its folder.
-async function hungLogin(env) {
-  const startedFile = path.join(await tempDir(), 'login.cwd');
-  Object.assign(process.env, { FAKE_AGY_HANG: startedFile, ...env });
-  const login = loginAntigravity({ command });
-  let folder = '';
-  for (let i = 0; i < 250 && !folder; i++) {
-    await delay(20);
-    folder = existsSync(startedFile) ? readFileSync(startedFile, 'utf8') : '';
-  }
-  for (const key of ['FAKE_AGY_HANG', ...Object.keys(env)]) delete process.env[key];
-  assert.ok(folder, 'the sign-in started');
-  return { login, folder };
-}
-
-for (const [signal, exitCode] of [['SIGINT', 130], ['SIGTERM', 143]]) {
-  test(`a ${signal} sent only to ai-system-flow ends the sign-in, removes its folder, and reports the interruption`, signalsCatchable, async () => {
-    const listeners = process.listenerCount(signal);
-    const { login, folder } = await hungLogin({});
-    process.kill(process.pid, signal);
-    await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === exitCode);
-    assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
-    assert.equal(process.listenerCount(signal), listeners, 'signal handling was released');
-  });
-}
-
-test('a sign-in that keeps running after a signal is forced after the stop wait', { ...signalsCatchable, timeout: 15_000 }, async () => {
-  const { login, folder } = await hungLogin({ FAKE_AGY_STUBBORN: '1' });
-  const started = Date.now();
-  process.kill(process.pid, 'SIGINT');
-  await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
-  assert.ok(Date.now() - started >= 4500, 'the agent was given the stop wait first');
-  assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
-});
-
-test('a second signal forces a sign-in that keeps running', signalsCatchable, async () => {
-  const { login, folder } = await hungLogin({ FAKE_AGY_STUBBORN: '1' });
-  const started = Date.now();
-  process.kill(process.pid, 'SIGINT');
-  await delay(300);
-  process.kill(process.pid, 'SIGINT');
-  await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
-  assert.ok(Date.now() - started < 3000, 'forced by the second signal, not by the stop wait');
-  assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
-});
 
 test('a signal during the version check cancels the run instead of warning', signalsCatchable, async () => {
   const pidFile = path.join(await tempDir(), 'version.pid');

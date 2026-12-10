@@ -10,11 +10,19 @@ Run these in the project folder you want to analyze:
 
 ```sh
 npx ai-system-flow init          # creates ai-system-flow.config.json
-npx ai-system-flow agent login   # signs in to the configured agent (Codex by default)
+npx ai-system-flow agent status  # checks that the configured agent is signed in (Codex by default)
 npx ai-system-flow start         # analyzes the project and opens http://127.0.0.1:4317
 ```
 
-To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json` before `agent login`; for the Antigravity CLI, set `"agent": "antigravity"`.
+To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json`; for the Antigravity CLI, set `"agent": "antigravity"`.
+
+Sign in with the agent's own CLI before `start`. ai-system-flow does not sign in for you; `agent status` and `start` check the sign-in and print the command below when it is missing or uses the wrong account.
+
+| Agent | Sign in with |
+|---|---|
+| Codex (default) | `codex login` with your ChatGPT account (`codex login --device-auth` on remote or headless machines) |
+| Claude Code | `claude auth login --claudeai` with your Claude subscription |
+| Antigravity CLI | macOS and Linux: `agy --settings '{"modelProvider":""}'`<br>Command Prompt: `agy --settings "{\"modelProvider\":\"\"}"`<br>PowerShell: `agy --% --settings "{\"modelProvider\":\"\"}"`<br>Sign in with your Google account, then type `/exit`. The settings ignore a saved Gemini API-key provider. |
 
 Or install the command once with `npm install -g ai-system-flow` and drop the `npx`. Installing it as a project dependency is not needed: it adds nothing to your `package.json`.
 
@@ -25,8 +33,7 @@ Add `.ai-system-flow/` to your `.gitignore`. It holds the saved analysis and the
 | Command | What it does |
 |---|---|
 | `init` | Creates `ai-system-flow.config.json` in the current folder. |
-| `agent login` | Signs in to the agent set in the config (Codex when there is no config yet): Codex with your ChatGPT account, Claude Code with your Claude subscription, the Antigravity CLI with your Google account (it opens `agy`; sign in, then type `/exit`). For Codex, add `--device-auth` on remote or headless machines. |
-| `agent status` | Shows whether the agent is signed in with the required account. |
+| `agent status` | Shows whether the agent set in the config (Codex when there is no config yet) is signed in with the required account, and how to sign in if not. |
 | `start` | Analyzes the project and opens the web view. |
 | `start --reuse` | Shows the last saved analysis without calling the agent. |
 | `start --fresh` | Re-analyzes every file instead of reusing cached results. |
@@ -67,7 +74,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 - File contents are sent to the configured agent: Codex processes them in OpenAI's cloud under your ChatGPT account, Claude Code in Anthropic's cloud under your Claude subscription, the Antigravity CLI in Google's cloud under your Google account. ai-system-flow has no server of its own and stores no credentials; authentication is handled by the official agent CLI. API-key variables are removed from the agent's environment, and for Codex and Claude Code an API-key or cloud-provider login is refused, so runs never bill an API key. The Antigravity CLI ignores a Gemini API-key setup, but a Google Cloud project sign-in is not detected (see below). The web view is served only on `127.0.0.1`.
 - Codex runs with shell, web search, plugins, and user config disabled, in an empty read-only working folder. The run is aborted if the model attempts any tool call.
 - Claude Code runs in safe mode in an empty working folder, with every tool, hook, MCP server, skill, `CLAUDE.md` file, and your user and project settings turned off, and no plugins except the ones built into Claude Code; its only tool returns the structured answer. There is no separate read-only file sandbox: with no tools, the model cannot touch files. The run is aborted if the session starts with anything more, uses an API key, runs a hook, prints output that cannot be checked, or the model attempts any other tool call.
-- The Antigravity CLI cannot turn off its tools or your own customizations. Every launch, including `agent login` and `agent status`, runs in an empty working folder. Analysis runs get session-only settings: deny every file, command, MCP, and URL action; strict approval, which a non-interactive run cannot grant; ignore a Gemini API-key setup; never spend paid AI credits. Gemini API-key, Application Default Credentials, Google Cloud, and gateway variables are removed. Of these settings, only strict approval is checked at run time: the run is aborted unless the session reports it and the expected answer format. The file contents are passed to agy before it reports its session, so this check decides whether the answer is used, not whether the contents are sent. It is also aborted if the model starts any tool or subagent step, or if agy prints output that cannot be checked. The answer is then checked against the expected format. Limits:
+- The Antigravity CLI cannot turn off its tools or your own customizations. Every launch by ai-system-flow, including `agent status`, runs in an empty working folder. Analysis runs get session-only settings: deny every file, command, MCP, and URL action; strict approval, which a non-interactive run cannot grant; ignore a Gemini API-key setup; never spend paid AI credits. Gemini API-key, Application Default Credentials, Google Cloud, and gateway variables are removed. Of these settings, only strict approval is checked at run time: the run is aborted unless the session reports it and the expected answer format. The file contents are passed to agy before it reports its session, so this check decides whether the answer is used, not whether the contents are sent. It is also aborted if the model starts any tool or subagent step, or if agy prints output that cannot be checked. The answer is then checked against the expected format. Limits:
   - Web search, subagents, and scheduling are not covered by any setting. They are stopped only once their step starts, so a web search, subagent work, or a schedule may already have happened. With agy 1.5.27, a recurring schedule requested in a stopped run was saved in that run's conversation but did not run after the run was stopped; resuming that conversation in agy (for example with `agy --continue`) was not tested.
   - Hooks, MCP servers, and rules (`GEMINI.md`, `AGENTS.md`) that you set up in your own `~/.gemini` still load and run as in any `agy` session. Hooks receive the conversation, which includes the file contents.
   - ai-system-flow does not know which model agy uses. After changing the model in agy, run `start --fresh` so cached answers from the previous model are not reused.
@@ -77,8 +84,6 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 ## How analysis works
 
 On macOS and Linux, timing out or interrupting a non-interactive agent run stops its local process group before cleanup.
-
-Ctrl+C during `agent login` cancels the sign-in. The signal is passed on to the agent. If the agent is still running 5 seconds later, or when Ctrl+C is pressed again, it is stopped. `agent login` then exits with status 130.
 
 1. Files are split into batches with line numbers.
 2. For each batch, the agent extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.

@@ -6,6 +6,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { ANTIGRAVITY_SIGN_IN } from '../src/agents/antigravity.js';
+import { CLAUDE_SIGN_IN } from '../src/agents/claude.js';
+import { CODEX_SIGN_IN } from '../src/agents/codex.js';
 import { ANALYSIS_VERSION } from '../src/analyze.js';
 import { tempDir, writeTree } from './helpers.js';
 
@@ -24,8 +27,6 @@ async function fakeCodexEnv() {
       if (args === 'login status') {
         if (process.env.FAKE_CODEX_LOGIN === 'none') process.exit(1);
         console.log(process.env.FAKE_CODEX_LOGIN === 'chatgpt' ? 'Logged in using ChatGPT' : 'Logged in using an API key');
-      } else if (args === 'login --device-auth') {
-        process.exit(0);
       } else if (args.startsWith('-a never exec ')) {
         console.error('fake runner invoked');
         process.exitCode = 1;
@@ -72,26 +73,32 @@ test('start without a config or saved analysis explains what to do', async () =>
   assert.match((await run(['start', '--reuse', '--no-open'], cwd)).stderr, /No saved analysis found/);
 });
 
-test('agent commands use Codex without a project config', async () => {
+test('agent status uses Codex without a project config and names its sign-in command', async () => {
   const cwd = await tempDir();
   const env = await fakeCodexEnv();
-  const login = await run(['agent', 'login', '--device-auth'], cwd, env);
-  assert.equal(login.code, 0, login.stderr);
-  assert.equal(login.stdout.trim(), 'Codex is logged in with ChatGPT.');
-
   for (const [method, code, message] of [
     ['chatgpt', 0, 'Codex: logged in with ChatGPT.'],
-    ['other', 1, 'Codex: logged in, but not with ChatGPT. Run "ai-system-flow agent login".'],
-    ['none', 1, 'Codex: not logged in. Run "ai-system-flow agent login".'],
+    ['other', 1, `Codex: logged in, but not with ChatGPT. ${CODEX_SIGN_IN}`],
+    ['none', 1, `Codex: not logged in. ${CODEX_SIGN_IN}`],
   ]) {
     const status = await run(['agent', 'status'], cwd, { ...env, FAKE_CODEX_LOGIN: method });
     assert.equal(status.code, code, status.stderr);
     assert.equal(status.stdout.trim(), message);
   }
+  assert.equal(CODEX_SIGN_IN, 'Sign in with "codex login" ("codex login --device-auth" on a remote or headless machine).');
+});
 
-  const loginWithWrongMethod = await run(['agent', 'login', '--device-auth'], cwd, { ...env, FAKE_CODEX_LOGIN: 'other' });
-  assert.equal(loginWithWrongMethod.code, 1);
-  assert.match(loginWithWrongMethod.stderr, /Codex is logged in with an API key or another method/);
+test('agent login is gone: sign-in is left to the agent\'s own CLI', async () => {
+  const cwd = await tempDir();
+  const env = await fakeCodexEnv();
+  for (const args of [['agent', 'login'], ['agent', 'login', '--device-auth']]) {
+    const login = await run(args, cwd, env);
+    assert.equal(login.code, 1);
+    assert.match(login.stderr, /Unknown command "agent login"/);
+  }
+  const help = (await run(['--help'], cwd)).stdout;
+  assert.doesNotMatch(help, /agent login|--device-auth/);
+  assert.match(help, /agent status/);
 });
 
 test('agent commands read only the agent from the config', async () => {
@@ -102,8 +109,6 @@ test('agent commands read only the agent from the config', async () => {
   const status = await run(['agent', 'status'], cwd, env);
   assert.equal(status.code, 0, status.stderr);
   assert.equal(status.stdout.trim(), 'Codex: logged in with ChatGPT.');
-  const login = await run(['agent', 'login', '--device-auth'], cwd, env);
-  assert.equal(login.code, 0, login.stderr);
 
   for (const [content, pattern] of [
     [JSON.stringify({ agent: 'gemini' }), /"agent" must be one of: codex, claude, antigravity\./],
@@ -132,6 +137,7 @@ test('start validates the agent and requires its login only when not reusing', a
   const start = await run(['start', '--no-open'], cwd, loggedOut);
   assert.equal(start.code, 1);
   assert.match(start.stderr, /Codex is not logged in/);
+  assert.ok(start.stderr.includes(CODEX_SIGN_IN), start.stderr);
   assert.equal(start.stdout, '');
 
   const reuse = await run(['start', '--reuse', '--no-open'], cwd, loggedOut);
@@ -145,7 +151,7 @@ test('start validates the agent and requires its login only when not reusing', a
 
 // Windows refuses .cmd wrappers for Claude Code and a fake claude.exe cannot be
 // made here; ci/windows-smoke.mjs covers starting it on Windows.
-test('agent commands and start follow the agent set in the config', { skip: process.platform === 'win32' && 'needs a fake claude on PATH' }, async () => {
+test('agent status and start follow the agent set in the config', { skip: process.platform === 'win32' && 'needs a fake claude on PATH' }, async () => {
   const cwd = await tempDir();
   const env = await fakeCodexEnv();
   const fake = fileURLToPath(new URL('../ci/fake-claude.mjs', import.meta.url));
@@ -158,18 +164,13 @@ test('agent commands and start follow the agent set in the config', { skip: proc
   assert.equal(status.stdout.trim(), 'Claude Code: logged in with a Claude subscription.');
   const apiKey = await run(['agent', 'status'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'apikey' });
   assert.equal(apiKey.code, 1);
-  assert.equal(apiKey.stdout.trim(), 'Claude Code: logged in, but not with a Claude subscription. Run "ai-system-flow agent login".');
-
-  const login = await run(['agent', 'login'], cwd, env);
-  assert.equal(login.code, 0, login.stderr);
-  assert.equal(login.stdout.trim(), 'Claude Code is logged in with your Claude subscription.');
-  const deviceAuth = await run(['agent', 'login', '--device-auth'], cwd, env);
-  assert.equal(deviceAuth.code, 1);
-  assert.match(deviceAuth.stderr, /"--device-auth" is not available for Claude Code/);
+  assert.equal(apiKey.stdout.trim(), `Claude Code: logged in, but not with a Claude subscription. ${CLAUDE_SIGN_IN}`);
+  assert.equal(CLAUDE_SIGN_IN, 'Sign in with your Claude account with "claude auth login --claudeai".');
 
   const loggedOut = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'none' });
   assert.equal(loggedOut.code, 1);
   assert.match(loggedOut.stderr, /Claude Code is not logged in/);
+  assert.ok(loggedOut.stderr.includes(CLAUDE_SIGN_IN), loggedOut.stderr);
 
   await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', model: 'opus', include: ['app.js'] }));
   const credits = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_MODE: 'credits' });
@@ -183,7 +184,7 @@ test('agent commands and start follow the agent set in the config', { skip: proc
 });
 
 // The Windows smoke test covers executable lookup and argument transport separately.
-test('Antigravity login persists for subsequent status and start commands', { skip: process.platform === 'win32' && 'needs a fake agy on PATH' }, async () => {
+test('Antigravity status and start follow a sign-in made with agy itself', { skip: process.platform === 'win32' && 'needs a fake agy on PATH' }, async () => {
   const cwd = await tempDir();
   const signInFile = path.join(await tempDir(), 'agy-sign-in');
   const env = { ...await fakeCodexEnv(), FAKE_AGY_SIGN_IN_FILE: signInFile };
@@ -194,21 +195,15 @@ test('Antigravity login persists for subsequent status and start commands', { sk
 
   const signedOut = await run(['agent', 'status'], cwd, env);
   assert.equal(signedOut.code, 1);
-  assert.equal(signedOut.stdout.trim(), 'Antigravity CLI: not logged in. Run "ai-system-flow agent login".');
+  assert.equal(signedOut.stdout.trim(), `Antigravity CLI: not logged in. ${ANTIGRAVITY_SIGN_IN}`);
   const loggedOut = await run(['start', '--no-open'], cwd, env);
   assert.equal(loggedOut.code, 1);
   assert.match(loggedOut.stderr, /Antigravity CLI is not signed in with a Google account/);
+  assert.ok(loggedOut.stderr.includes(ANTIGRAVITY_SIGN_IN), loggedOut.stderr);
   assert.doesNotMatch(loggedOut.stdout, /Sending the file contents/);
 
-  const cancelled = await run(['agent', 'login'], cwd, { ...env, FAKE_AGY_LOGIN: 'none' });
-  assert.equal(cancelled.code, 1);
-  assert.match(cancelled.stderr, /Antigravity CLI is not signed in with a Google account/);
-  await assert.rejects(access(signInFile), { code: 'ENOENT' });
-
-  const login = await run(['agent', 'login'], cwd, env);
-  assert.equal(login.code, 0, login.stderr);
-  assert.equal(login.stdout.trim(), 'Antigravity CLI is signed in with your Google account.');
-  await access(signInFile);
+  // The user signs in with agy itself.
+  await writeFile(signInFile, 'signed in');
   const status = await run(['agent', 'status'], cwd, env);
   assert.equal(status.code, 0, status.stderr);
   assert.equal(status.stdout.trim(), 'Antigravity CLI: logged in with a Google account.');

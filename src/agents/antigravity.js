@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { schemaProblem } from '../validate.js';
-import { AgentError, AgentInterruptedError, runAgentProcess } from './process.js';
+import { AgentError, AgentInterruptedError, quoteWindowsArg, runAgentProcess } from './process.js';
 
 const COMMAND = 'agy';
 const LABEL = 'Antigravity CLI';
@@ -41,7 +41,23 @@ const EVENTS = new Set(['init', 'step_update', 'result']);
 // Steps of a run that only answers. Tools, subagents, and anything else stop it:
 // the prompt asks for no tools, so a tool step means the run went off course.
 const STEP_TYPES = new Set(['user_input', 'agent_response', 'checkpoint', 'finish']);
-const NOT_INSTALLED = 'Antigravity CLI (agy) was not found. Install it from https://antigravity.google/docs/getting-started and run "ai-system-flow agent login".';
+// Sign-in also ignores a saved API-key provider, which would otherwise stop agy
+// at startup once GEMINI_API_KEY is removed.
+const SIGN_IN_SETTINGS = JSON.stringify({ modelProvider: '' });
+
+/**
+ * How to sign in with agy itself, in the form the platform's shells accept.
+ * Windows gets both shells: PowerShell's --% passes the rest as Command Prompt does.
+ */
+export function antigravitySignIn(platform = process.platform) {
+  const then = 'sign in with your Google account, then type /exit';
+  if (platform !== 'win32') return `Run agy --settings '${SIGN_IN_SETTINGS}', ${then}.`;
+  const args = `--settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`;
+  return `Run one of these, ${then}:\n  Command Prompt: agy ${args}\n  PowerShell:     agy --% ${args}`;
+}
+
+export const ANTIGRAVITY_SIGN_IN = antigravitySignIn();
+const NOT_INSTALLED = `Antigravity CLI (agy) was not found. Install it from https://antigravity.google/docs/getting-started. ${ANTIGRAVITY_SIGN_IN}`;
 
 export function antigravityArgs({ schema, model }) {
   return [
@@ -165,9 +181,6 @@ const STATUS_ARGS = ['--settings', JSON.stringify({ modelProvider: '', useG1Cred
 const STATUS_TIMEOUT_MS = 2 * 60_000;
 // Versions the session settings and event checks were verified with.
 const TESTED_VERSIONS = '1.5.27 or later 1.5.x';
-// Interactive sign-in also ignores a saved API-key provider, which would
-// otherwise stop agy at startup once GEMINI_API_KEY is removed.
-const LOGIN_ARGS = ['--settings', JSON.stringify({ modelProvider: '' })];
 
 /**
  * Runs fn(workDir) with a new empty folder that is removed afterwards. Every agy
@@ -234,14 +247,8 @@ async function warnIfUntestedVersion({ command }) {
 /** Also warns, without stopping, when the installed agy is outside the tested versions. */
 export async function requireAntigravityLogin({ command } = {}) {
   const status = await getAntigravityLoginStatus({ command });
-  if (!status.loggedIn) throw new AgentError(`${LABEL} is not signed in with a Google account. Run "ai-system-flow agent login" first.`);
+  if (!status.loggedIn) throw new AgentError(`${LABEL} is not signed in with a Google account. ${ANTIGRAVITY_SIGN_IN}`);
   await warnIfUntestedVersion({ command });
-}
-
-export async function loginAntigravity({ command } = {}) {
-  process.stderr.write(`Starting ${LABEL}. Sign in with your Google account, then type /exit to return.\n`);
-  const { code } = await inEmptyFolder((cwd) => runAgy(LOGIN_ARGS, { command, cwd, inherit: true }));
-  if (code !== 0) throw new AgentError(`${LABEL} login did not complete.`);
 }
 
 /** command overrides the resolved CLI, for tests. model null or undefined uses the account's default. */
@@ -297,7 +304,7 @@ function describeFailure(reported, stderr) {
   const error = typeof reported === 'string' ? reported : undefined;
   const detail = `${error ?? ''}\n${stderr}`;
   if (/quota|rate limit|limit reached|resource.?exhausted|\b429\b/i.test(detail)) return `${LABEL} usage limit reached. Try again later or check your Antigravity plan.`;
-  if (/sign in|not signed|authenticat|\b401\b|unauthorized/i.test(detail)) return `${LABEL} authentication failed. Run "ai-system-flow agent login".`;
+  if (/sign in|not signed|authenticat|\b401\b|unauthorized/i.test(detail)) return `${LABEL} authentication failed. ${ANTIGRAVITY_SIGN_IN}`;
   const message = String(error ?? stderr.trim().split('\n').slice(-3).join(' ')).slice(0, 500);
   return `${LABEL} exited with an error${message ? `: ${message}` : '.'}`;
 }
