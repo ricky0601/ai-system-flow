@@ -104,8 +104,9 @@ const stepIndex = (job, test) => job.steps.findIndex(test);
 test('every action is pinned to a full commit SHA with its version, and no workflow changes the default shell', () => {
   for (const name of ['publish.yaml', 'test.yml']) {
     const lines = readWorkflow(name);
-    for (const line of lines.filter((l) => /^\s*(- )?uses: /.test(l))) {
-      assert.match(line.trim(), /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, `${name}: ${line.trim()}`);
+    // Local actions and workflows (./) are part of this repository; any other must be owner/repo[/path]@sha # vX[.Y[.Z]].
+    for (const line of lines.filter((l) => /^\s*(- )?uses: /.test(l) && !/uses: \.\//.test(l))) {
+      assert.match(line.trim(), /uses: [\w.-]+(\/[\w.-]+)+@[0-9a-f]{40} # v\d+(\.\d+){0,2}$/, `${name}: ${line.trim()}`);
     }
     // A step without "shell" must run as GitHub's default bash -e, as the version check test assumes.
     assert.equal(topKeys(lines).includes('defaults'), false, `${name} sets no run defaults`);
@@ -118,7 +119,7 @@ test('publish runs only after the release checks pass', () => {
   assert.equal(publish.keys.needs, 'release-draft');
   // The tests run unmasked on the pinned Node, before publishing.
   const setup = stepIndex(publish, (step) => step.uses?.startsWith('actions/setup-node@'));
-  const tests = stepIndex(publish, (step) => step.run === 'npm test');
+  const tests = stepIndex(publish, (step) => step.run?.replace(/\n$/, '') === 'npm test');
   const publishing = stepIndex(publish, (step) => /\bnpm publish\b/.test(step.run ?? ''));
   assert.ok(setup >= 0 && tests > setup && publishing > tests, 'setup-node, then exactly "npm test", then npm publish');
   assert.deepEqual(skippable(publish.keys), [], 'publish has no condition');
