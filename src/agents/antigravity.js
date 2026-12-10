@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { schemaProblem } from '../validate.js';
-import { AgentError, AgentInterruptedError, quoteWindowsArg, runAgentProcess } from './process.js';
+import { AgentError, AgentInterruptedError, inEmptyFolder, runAgentProcess, runAttachedProcess } from './process.js';
 
 const COMMAND = 'agy';
 const LABEL = 'Antigravity CLI';
@@ -41,35 +41,11 @@ const EVENTS = new Set(['init', 'step_update', 'result']);
 // Steps of a run that only answers. Tools, subagents, and anything else stop it:
 // the prompt asks for no tools, so a tool step means the run went off course.
 const STEP_TYPES = new Set(['user_input', 'agent_response', 'checkpoint', 'finish']);
-// Sign-in ignores a saved Gemini API-key provider.
-const SIGN_IN_SETTINGS = JSON.stringify({ modelProvider: '' });
-
-/**
- * How to sign in with agy itself, in the form the platform's shells accept.
- * The user runs it, so the empty folder and the environment that every launch
- * by ai-system-flow gets are spelled out: a project folder could load its own
- * agy configuration or, in Command Prompt, its own agy.exe, and inherited
- * variables could start agy with Cloud credentials.
- * PowerShell 7.3+ no longer passes --% text verbatim (PowerShell#18664), so
- * Legacy argument passing is set for that one command; 5.1 ignores the
- * variable and passes arguments that way anyway.
- */
-export function antigravitySignIn(platform = process.platform) {
-  const unset = [...STRIPPED_ENV, ...STRIPPED_PREFIXES.map((prefix) => `${prefix}*`)].join(', ');
-  const intro = `From an empty folder outside the project, in a shell where none of ${unset} is set, run:`;
-  const outro = 'Sign in with a personal Google account, not a Google Cloud project, then type /exit.';
-  const commands = platform === 'win32'
-    ? [
-      '  Command Prompt:',
-      `    agy --settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`,
-      '  PowerShell:',
-      `    & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '${SIGN_IN_SETTINGS.replaceAll('"', '\\"')}' }`,
-    ]
-    : [`  agy --settings '${SIGN_IN_SETTINGS}'`];
-  return [intro, ...commands, outro].join('\n');
-}
-
-export const ANTIGRAVITY_SIGN_IN = antigravitySignIn();
+// agy's documented sign-in-only command: it prints a link, takes the pasted
+// code, and exits. A saved Gemini API-key provider does not stop it.
+const LOGIN_ARGS = ['acp', '--login'];
+// Every message that needs a sign-in names both ways to start it.
+export const ANTIGRAVITY_SIGN_IN = 'Sign in with a personal Google account, not a Google Cloud project, with "ai-system-flow agent login" or "agy acp --login".';
 const NOT_INSTALLED = `Antigravity CLI (agy) was not found. Install it from https://antigravity.google/docs/getting-started. ${ANTIGRAVITY_SIGN_IN}`;
 
 export function antigravityArgs({ schema, model }) {
@@ -195,22 +171,8 @@ const STATUS_TIMEOUT_MS = 2 * 60_000;
 // Versions the session settings and event checks were verified with.
 const TESTED_VERSIONS = '1.5.27 or later 1.5.x';
 
-/**
- * Runs fn(workDir) with a new empty folder that is removed afterwards. Every agy
- * launch uses one, so the analyzed project's .agents/, AGENTS.md, and GEMINI.md
- * are never in agy's workspace.
- */
-async function inEmptyFolder(fn) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
-  try {
-    const workDir = path.join(dir, 'empty');
-    await mkdir(workDir);
-    return await fn(workDir);
-  } finally {
-    // A leftover temp folder must not replace the result or error of the run.
-    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
-  }
-}
+// Every agy launch runs in an empty folder (inEmptyFolder), so the analyzed
+// project's .agents/, AGENTS.md, and GEMINI.md are never in agy's workspace.
 
 /** method is 'google' when agy answers the quota report for a signed-in Google account. */
 export async function getAntigravityLoginStatus({ command, timeoutMs = STATUS_TIMEOUT_MS } = {}) {
@@ -262,6 +224,12 @@ export async function requireAntigravityLogin({ command } = {}) {
   const status = await getAntigravityLoginStatus({ command });
   if (!status.loggedIn) throw new AgentError(`${LABEL} is not signed in with a Google account. ${ANTIGRAVITY_SIGN_IN}`);
   await warnIfUntestedVersion({ command });
+}
+
+/** Runs agy's own sign-in in an empty folder, attached to the terminal. */
+export async function loginAntigravity({ command } = {}) {
+  const code = await inEmptyFolder((cwd) => runAgy(LOGIN_ARGS, { command, cwd, attached: true }));
+  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete.`);
 }
 
 /** command overrides the resolved CLI, for tests. model null or undefined uses the account's default. */
@@ -322,7 +290,7 @@ function describeFailure(reported, stderr) {
   return `${LABEL} exited with an error${message ? `: ${message}` : '.'}`;
 }
 
-function runAgy(args, { command, ...options } = {}) {
+function runAgy(args, { command, attached = false, ...options } = {}) {
   const env = antigravityEnv();
-  return runAgentProcess({ resolved: command ?? resolveAntigravityCommand({ env }), args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
+  return (attached ? runAttachedProcess : runAgentProcess)({ resolved: command ?? resolveAntigravityCommand({ env }), args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
 }

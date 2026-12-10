@@ -1,17 +1,17 @@
 // Runs on a Windows CI runner. Exercises the real spawn paths for Codex: the npm
-// shim entry run with Node, the shell fallback for other .cmd shims, stopping a
-// hung run, and the actual @openai/codex package when it is installed. Claude
+// shim entry run with Node, the shell fallback for other .cmd shims, the
+// attached sign-in, stopping a hung run, and the actual @openai/codex package when it is installed. Claude
 // Code and the Antigravity CLI are checked for argument quoting, which
-// executables are run, and stopping.
+// executables are run, the attached sign-in, and stopping.
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { antigravityArgs, antigravitySignIn, createAntigravityRunner, getAntigravityLoginStatus, resolveAntigravityCommand } from '../src/agents/antigravity.js';
-import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, resolveClaudeCommand } from '../src/agents/claude.js';
-import { codexExecArgs, createCodexRunner, getCodexLoginStatus, resolveCodexCommand } from '../src/agents/codex.js';
+import { antigravityArgs, createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, resolveAntigravityCommand } from '../src/agents/antigravity.js';
+import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, loginClaude, resolveClaudeCommand } from '../src/agents/claude.js';
+import { codexExecArgs, createCodexRunner, getCodexLoginStatus, loginCodex, resolveCodexCommand } from '../src/agents/codex.js';
 
 assert.equal(process.platform, 'win32', 'this smoke test is for Windows');
 const fake = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url));
@@ -42,6 +42,8 @@ for (const [name, withEntry, shell] of [['npm shim', true, false], ['plain shim'
   assert.equal(resolved.shell, shell, `${name}: shell`);
 
   assert.deepEqual(await getCodexLoginStatus(), { loggedIn: true, method: 'chatgpt' }, `${name}: login status`);
+  // The fake exits with 0 only for exactly "login --device-auth".
+  await loginCodex({ deviceAuth: true });
   const { output, usage } = await createCodexRunner()({ prompt, schema: { type: 'object' } });
   const expected = codexExecArgs({ workDir: 'W', schemaFile: 'S', outputFile: 'O' });
   assert.equal(output.args.length, expected.length, `${name}: argument count`);
@@ -72,6 +74,8 @@ const claudeSchema = { type: 'object', properties: { a: { type: 'string', descri
 const claudeRun = await createClaudeRunner({ command: claudeCommand })({ prompt, schema: claudeSchema });
 assert.deepEqual(claudeRun.output.args, claudeArgs({ schema: claudeSchema, model: 'sonnet' }), 'claude: arguments survive quoting');
 assert.equal(claudeRun.output.input, prompt, 'claude: prompt on stdin');
+// The fake exits with 0 only for exactly "auth login --claudeai" in an empty folder.
+await loginClaude({ command: claudeCommand });
 console.log('ok - claude arguments');
 
 const claudeDir = path.join(base, 'claude shim');
@@ -127,42 +131,15 @@ console.log('ok - agy timeout stops the hung process');
 
 process.env.PATH = originalPath;
 
-// The agy sign-in commands users copy: each Windows shell must hand agy exactly
-// the settings JSON. A Node argv recorder stands in for agy.exe; it reads its
-// command line with the same Windows argv rules.
-const recorder = path.join(base, 'argv.cjs');
-await writeFile(recorder, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));');
-const signInDir = path.join(base, 'sign in');
-await mkdir(signInDir);
-const signInLines = antigravitySignIn('win32').split('\n');
-// Each command is printed alone on the line after its shell's label, as it is pasted.
-const commandFor = (label) => signInLines[signInLines.findIndex((line) => line.trim() === `${label}:`) + 1].trim();
-const expectedSignInArgs = ['--settings', '{"modelProvider":""}'];
-const ran = (name, result) => {
-  assert.equal(result.error, undefined, `${name} started`);
-  assert.equal(result.status, 0, `${name} exited with ${result.status}: ${result.stderr}`);
-  return JSON.parse(result.stdout);
-};
-
-const cmdLine = commandFor('Command Prompt').replace(/^agy /, `"${process.execPath}" "${recorder}" `);
-assert.notEqual(cmdLine, commandFor('Command Prompt'), 'Command Prompt command starts with agy');
-// /s strips only the outer quotes, so the rest reaches cmd exactly as typed.
-const viaCmd = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${cmdLine}"`], { cwd: signInDir, encoding: 'utf8', windowsVerbatimArguments: true });
-assert.deepEqual(ran('Command Prompt', viaCmd), expectedSignInArgs, 'Command Prompt');
-
-// The paths come from the environment, so no quote in them can change the script.
-const psLine = commandFor('PowerShell').replace('agy --settings', '& $env:ASF_NODE $env:ASF_RECORDER --settings');
-assert.notEqual(psLine, commandFor('PowerShell'), 'PowerShell command runs agy --settings');
-const psEnv = { ...process.env, ASF_NODE: process.execPath, ASF_RECORDER: recorder };
-const encoded = (script) => Buffer.from(script, 'utf16le').toString('base64');
-for (const shell of ['powershell.exe', 'pwsh.exe']) {
-  const version = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded('$PSVersionTable.PSVersion.ToString()')], { encoding: 'utf8' });
-  assert.equal(version.error, undefined, `${shell} is available`);
-  const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(psLine)], { cwd: signInDir, env: psEnv, encoding: 'utf8' });
-  assert.deepEqual(ran(`${shell} ${version.stdout.trim()}`, result), expectedSignInArgs, shell);
-  console.log(`ok - ${shell} ${version.stdout.trim()} passes the agy sign-in settings unchanged`);
-}
-console.log('ok - Command Prompt passes the agy sign-in settings unchanged');
+// The fake signs in only for exactly "acp --login", in an empty folder, without API keys.
+const agySignIn = path.join(base, 'agy-sign-in');
+process.env.FAKE_AGY_SIGN_IN_FILE = agySignIn;
+process.env.GEMINI_API_KEY = 'not a key';
+await loginAntigravity({ command: agyCommand });
+delete process.env.FAKE_AGY_SIGN_IN_FILE;
+delete process.env.GEMINI_API_KEY;
+assert.ok(existsSync(agySignIn), 'agy: sign-in ran');
+console.log('ok - attached sign-in for codex, claude, and agy');
 
 // The real package, when CI installed it: found and runnable, but not logged in.
 if (process.env.EXPECT_REAL_CODEX) {

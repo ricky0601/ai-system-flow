@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentError, quoteWindowsArg, runAgentProcess } from './process.js';
+import { AgentError, inEmptyFolder, quoteWindowsArg, runAgentProcess, runAttachedProcess } from './process.js';
 
 export { AgentError, quoteWindowsArg };
 
@@ -11,8 +11,8 @@ const COMMAND = 'codex';
 const STRIPPED_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'];
 // Anything else (shell commands, file edits, web search, MCP calls) aborts the run.
 const ALLOWED_ITEM_TYPES = new Set(['agent_message', 'reasoning', 'todo_list']);
-// Sign-in is left to Codex itself; every message that needs it names the command.
-export const CODEX_SIGN_IN = 'Sign in with "codex login" ("codex login --device-auth" on a remote or headless machine).';
+// Every message that needs a sign-in names both ways to start it.
+export const CODEX_SIGN_IN = 'Sign in with "ai-system-flow agent login" or "codex login" (add "--device-auth" to either on a remote or headless machine).';
 const NOT_INSTALLED = `Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`;
 
 export function codexExecArgs({ workDir, schemaFile, outputFile }) {
@@ -102,6 +102,12 @@ export async function requireChatGptLogin() {
   }
 }
 
+/** Runs Codex's own sign-in in an empty folder, attached to the terminal. */
+export async function loginCodex({ deviceAuth = false } = {}) {
+  const code = await inEmptyFolder((cwd) => runCodex(deviceAuth ? ['login', '--device-auth'] : ['login'], { cwd, attached: true }));
+  if (code !== 0) throw new AgentError('Codex sign-in did not complete.');
+}
+
 export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
   return async function runAgent({ prompt, schema, onStop, stopped }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
@@ -164,8 +170,8 @@ function describeFailure(lastError, stderr) {
   return `Codex exited with an error${message ? `: ${message}` : '.'}`;
 }
 
-function runCodex(args, options = {}) {
+function runCodex(args, { attached = false, ...options } = {}) {
   const env = { ...process.env };
   for (const key of STRIPPED_ENV) delete env[key];
-  return runAgentProcess({ resolved: resolveCodexCommand({ env }), args, env, label: 'Codex', notInstalled: NOT_INSTALLED, ...options });
+  return (attached ? runAttachedProcess : runAgentProcess)({ resolved: resolveCodexCommand({ env }), args, env, label: 'Codex', notInstalled: NOT_INSTALLED, ...options });
 }

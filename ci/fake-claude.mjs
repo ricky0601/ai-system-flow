@@ -1,6 +1,6 @@
 // Stands in for Claude Code in tests and the Windows smoke test: records how it
 // was called and plays back the stream-json events selected by FAKE_CLAUDE_MODE.
-import { writeFileSync } from 'node:fs';
+import { readdirSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const command = args.join(' ');
@@ -16,6 +16,9 @@ if (command === 'auth status --json') {
       : { loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty', apiKeySource: 'ANTHROPIC_API_KEY' });
   // 'failing' looks like a subscription but the command fails.
   process.exitCode = login === 'none' || login === 'failing' ? 1 : 0;
+} else if (command === 'auth login --claudeai') {
+  // The interactive sign-in must start in an empty folder; it prints nothing here.
+  process.exitCode = readdirSync('.').length === 0 && process.env.FAKE_CLAUDE_LOGIN !== 'fail' ? 0 : 1;
 } else if (args[0] !== '-p') {
   process.exitCode = 99;
 } else if (process.env.FAKE_CLAUDE_HANG) {

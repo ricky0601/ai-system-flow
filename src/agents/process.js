@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
 export class AgentError extends Error {
   constructor(message) {
@@ -17,6 +20,9 @@ export class AgentInterruptedError extends AgentError {
 // Signals that stop a POSIX run, whose process group no longer receives them
 // from the terminal. SIGHUP comes from a closed terminal or SSH session.
 const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
+// Signals an attached sign-in outlasts. Node on Windows receives only SIGINT
+// (Ctrl+C) and SIGHUP (console closed) of these.
+const ATTACHED_SIGNALS = process.platform === 'win32' ? ['SIGINT', 'SIGHUP'] : STOP_SIGNALS;
 // How long a stopped run waits for the agent to exit before reporting anyway.
 const STOP_WAIT_MS = 5000;
 
@@ -32,6 +38,62 @@ function stopTree(child) {
   spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
+function spawnResolved(resolved, args, options) {
+  const fullArgs = [...resolved.prefixArgs, ...args];
+  return resolved.shell
+    ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
+    : spawn(resolved.command, fullArgs, options);
+}
+
+/**
+ * Runs fn(workDir) with a new empty folder that is removed afterwards, so an
+ * agent never starts in the analyzed project.
+ */
+export async function inEmptyFolder(fn) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
+  try {
+    const workDir = path.join(dir, 'empty');
+    await mkdir(workDir);
+    return await fn(workDir);
+  } finally {
+    // A leftover temp folder must not replace the result or error of the run.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  }
+}
+
+/**
+ * Runs an agent's own interactive sign-in attached to the terminal and resolves
+ * with its exit code. Ctrl+C, Ctrl+\, and a closed terminal reach the agent from
+ * the terminal itself, so they are not passed on; ai-system-flow only outlives
+ * them, so that its caller can remove the working folder once the agent has
+ * exited, and then reports the interruption. A SIGTERM reaches ai-system-flow
+ * alone and is passed on.
+ */
+export function runAttachedProcess({ resolved, args, env, notInstalled, cwd }) {
+  if (!resolved) return Promise.reject(new AgentError(notInstalled));
+  return new Promise((resolve, reject) => {
+    const child = spawnResolved(resolved, args, { cwd, env, stdio: 'inherit', windowsHide: true });
+    let interrupted = null;
+    const onSignal = (signal) => {
+      interrupted ??= signal;
+      if (signal === 'SIGTERM') child.kill(signal);
+    };
+    const release = () => {
+      for (const signal of ATTACHED_SIGNALS) process.off(signal, onSignal);
+    };
+    for (const signal of ATTACHED_SIGNALS) process.on(signal, onSignal);
+    child.on('error', (error) => {
+      release();
+      reject(error.code === 'ENOENT' ? new AgentError(notInstalled) : error);
+    });
+    child.on('close', (code) => {
+      release();
+      if (interrupted) reject(new AgentInterruptedError(interrupted));
+      else resolve(code);
+    });
+  });
+}
+
 /**
  * Runs an agent CLI. resolved is { command, prefixArgs, shell } or null when the
  * CLI is not installed. With onLine, stdout is delivered line by line; an error
@@ -44,16 +106,13 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
   const stopError = stopped?.();
   if (stopError) return Promise.reject(stopError);
   if (!resolved) return Promise.reject(new AgentError(notInstalled));
-  const fullArgs = [...resolved.prefixArgs, ...args];
   // A POSIX run gets its own process group so aborting it can stop its
   // descendants too.
   const grouped = process.platform !== 'win32';
   const options = { cwd, env, stdio: 'pipe', windowsHide: true, detached: grouped };
 
   return new Promise((resolve, reject) => {
-    const child = resolved.shell
-      ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
-      : spawn(resolved.command, fullArgs, options);
+    const child = spawnResolved(resolved, args, options);
     let stdout = '';
     let stderr = '';
     let pending = '';
