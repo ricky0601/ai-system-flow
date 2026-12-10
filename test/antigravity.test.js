@@ -223,6 +223,16 @@ test('names the sign-in command in the form each platform\'s shells accept, from
   assert.equal(ANTIGRAVITY_SIGN_IN, antigravitySignIn(process.platform));
 });
 
+test('a missing agy names the sign-in command', async () => {
+  const original = process.env.PATH;
+  process.env.PATH = await tempDir();
+  try {
+    await assert.rejects(createAntigravityRunner()({ prompt: 'x', schema: SCHEMA }), (error) => error.message.includes('was not found') && error.message.endsWith(ANTIGRAVITY_SIGN_IN));
+  } finally {
+    process.env.PATH = original;
+  }
+});
+
 test('stops a hung login check instead of waiting forever', async () => {
   const pidFile = path.join(await tempDir(), 'status.pid');
   await withEnv({ FAKE_AGY_HANG: pidFile }, () => assert.rejects(getAntigravityLoginStatus({ command, timeoutMs: 1000 }), /did not finish/))();
@@ -266,6 +276,7 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
     ['garbage', /not a stream-json event/],
     ['tworesults', /more than one result/],
     ['invalid', /does not match the expected format \(\$: missing "input"\)/],
+    ['auth', new RegExp(`authentication failed\\. ${ANTIGRAVITY_SIGN_IN.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)],
     ['quota', /usage limit reached/],
     ['badmodel', /exited with an error: invalid model selection/],
     ['objecterror', /exited with an error: backend unavailable/],

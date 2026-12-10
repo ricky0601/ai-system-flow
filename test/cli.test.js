@@ -28,7 +28,7 @@ async function fakeCodexEnv() {
         if (process.env.FAKE_CODEX_LOGIN === 'none') process.exit(1);
         console.log(process.env.FAKE_CODEX_LOGIN === 'chatgpt' ? 'Logged in using ChatGPT' : 'Logged in using an API key');
       } else if (args.startsWith('-a never exec ')) {
-        console.error('fake runner invoked');
+        console.error(process.env.FAKE_CODEX_EXEC === 'auth' ? '401 Unauthorized' : 'fake runner invoked');
         process.exitCode = 1;
       } else {
         process.exitCode = 99;
@@ -140,6 +140,11 @@ test('start validates the agent and requires its login only when not reusing', a
   assert.ok(start.stderr.includes(CODEX_SIGN_IN), start.stderr);
   assert.equal(start.stdout, '');
 
+  const apiKey = await run(['start', '--no-open'], cwd, { ...env, FAKE_CODEX_LOGIN: 'other' });
+  assert.equal(apiKey.code, 1);
+  assert.equal(apiKey.stderr.trim(), `Error: Codex is logged in with an API key or another method. ai-system-flow uses your ChatGPT login. ${CODEX_SIGN_IN}`);
+  assert.equal(apiKey.stdout, '', 'nothing was read or sent');
+
   const reuse = await run(['start', '--reuse', '--no-open'], cwd, loggedOut);
   assert.equal(reuse.code, 1);
   assert.match(reuse.stderr, /No saved analysis found/);
@@ -147,6 +152,13 @@ test('start validates the agent and requires its login only when not reusing', a
   const analyze = await run(['start', '--no-open'], cwd, env);
   assert.equal(analyze.code, 1);
   assert.match(analyze.stderr, /Codex exited with an error: fake runner invoked/);
+  const authFailed = await run(['start', '--no-open'], cwd, { ...env, FAKE_CODEX_EXEC: 'auth' });
+  assert.equal(authFailed.code, 1);
+  assert.ok(authFailed.stderr.includes(`Codex authentication failed. ${CODEX_SIGN_IN}`), authFailed.stderr);
+
+  const missing = await run(['start', '--no-open'], cwd, { ...env, PATH: await tempDir() });
+  assert.equal(missing.code, 1);
+  assert.equal(missing.stderr.trim(), `Error: Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`);
 });
 
 // Windows refuses .cmd wrappers for Claude Code and a fake claude.exe cannot be
