@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { resolveAntigravityCommand } from '../src/agents/antigravity.js';
 import { resolveClaudeCommand } from '../src/agents/claude.js';
 import { resolveCodexCommand } from '../src/agents/codex.js';
-import { runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
+import { agentEnv, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
+import { getClaudeLoginStatus } from '../src/agents/claude.js';
 import { tempDir } from './helpers.js';
 
 const only = (...files) => (file) => files.includes(file);
@@ -29,6 +30,29 @@ test('skips relative and empty PATH entries and never sends them to the agent', 
 test('a sibling folder with the same prefix is not inside the project', () => {
   const resolved = resolveAntigravityCommand({ platform: 'linux', env: { PATH: '/work/app-tools' }, exists: () => true, projectRoot: '/work/app' });
   assert.equal(resolved.command, '/work/app-tools/agy');
+});
+
+test('a project folder whose name starts with two dots is inside the project', () => {
+  const posix = resolveCodexCommand({ platform: 'linux', env: { PATH: '/work/app/..tools:/opt/bin' }, exists: () => true, projectRoot: '/work/app' });
+  assert.equal(posix.command, '/opt/bin/codex');
+  assert.deepEqual(posix.env, { PATH: '/opt/bin' });
+  assert.deepEqual(resolveCodexCommand({ platform: 'linux', env: { PATH: '/work/app/..tools' }, exists: () => true, projectRoot: '/work/app' }), { insideProject: '..tools/codex' });
+  assert.deepEqual(resolveAntigravityCommand({ platform: 'win32', env: { Path: 'C:\\app\\..tools' }, exists: () => true, projectRoot: 'C:\\app' }), { insideProject: '..tools\\agy.exe' });
+});
+
+test('outside Windows, only PATH is read and replaced, not Path', () => {
+  const resolved = resolveCodexCommand({ platform: 'linux', env: { Path: '/opt/bin', PATH: '/work/app/bin:/usr/bin' }, exists: () => true, projectRoot: '/work/app' });
+  assert.equal(resolved.command, '/usr/bin/codex');
+  assert.deepEqual(resolved.env, { PATH: '/usr/bin' });
+});
+
+test('the agent receives only the checked PATH, in a single spelling', async () => {
+  const unchecked = { PATH: '/project/node_modules/.bin', Path: 'C:\\project\\bin', path: '.', OTHER: 'kept' };
+  const env = agentEnv(unchecked, { env: { PATH: 'checked' } });
+  assert.deepEqual(env, process.platform === 'win32' ? { OTHER: 'kept', PATH: 'checked' } : { Path: 'C:\\project\\bin', path: '.', OTHER: 'kept', PATH: 'checked' });
+  const resolved = { command: process.execPath, prefixArgs: ['-e', 'process.stdout.write(process.env.PATH)'], shell: false, env: { PATH: 'checked' } };
+  const { stdout } = await runAgentProcess({ resolved, args: [], env: unchecked, label: 'Test', notInstalled: 'not installed' });
+  assert.equal(stdout, 'checked');
 });
 
 test('refuses when every candidate is inside the project, by path or where links point', () => {
@@ -85,6 +109,8 @@ test('a found-only-inside agent is never started, and the message names the file
   const options = { resolved, args: [], env: {}, label: 'Codex', notInstalled: 'not installed' };
   await assert.rejects(runAgentProcess(options), { name: 'AgentError', message });
   await assert.rejects(runAttachedProcess({ ...options, shellRefused: 'refused' }), { name: 'AgentError', message });
+  // Claude Code reports it too, not as a refused claude.cmd wrapper.
+  await assert.rejects(getClaudeLoginStatus({ command: resolved }), { message: message.replaceAll('Codex', 'Claude Code') });
 });
 
 test('follows real symlinks in both directions', { skip: process.platform === 'win32' && 'needs POSIX symlinks' }, async () => {
