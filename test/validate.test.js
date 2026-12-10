@@ -49,6 +49,9 @@ test('refuses schemas it cannot fully check', () => {
   for (const type of ['constructor', '__proto__', 'toString']) {
     assert.match(schemaProblem({ type }, {}), /unsupported schema type/, type);
   }
+  // Non-string types are not coerced to a type name.
+  assert.match(schemaProblem({ type: ['string'] }, 'a'), /unsupported schema type \(object\)/);
+  assert.match(schemaProblem({ type: { toString: null } }, 'a'), /unsupported schema type \(object\)/);
 });
 
 test('checks numbers, booleans, primitive enums, and explicitly allowed extra properties', () => {
