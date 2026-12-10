@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, requireClaudeSubscription,
+  CLAUDE_SIGN_IN, claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, requireClaudeSubscription,
   resolveClaudeCommand, usageFromClaudeResult,
 } from '../src/agents/claude.js';
 import { tempDir } from './helpers.js';
@@ -124,8 +124,19 @@ test('accepts only a Claude subscription login from a successful status command'
       assert.deepEqual(await getClaudeLoginStatus({ command }), expected, login);
     })();
   }
-  await withEnv({ FAKE_CLAUDE_LOGIN: 'apikey' }, () => assert.rejects(requireClaudeSubscription({ command }), /API key or another method/))();
-  await withEnv({ FAKE_CLAUDE_LOGIN: 'none' }, () => assert.rejects(requireClaudeSubscription({ command }), /not logged in/))();
+  const namesSignIn = (pattern) => (error) => pattern.test(error.message) && error.message.endsWith(CLAUDE_SIGN_IN);
+  await withEnv({ FAKE_CLAUDE_LOGIN: 'apikey' }, () => assert.rejects(requireClaudeSubscription({ command }), namesSignIn(/API key or another method/)))();
+  await withEnv({ FAKE_CLAUDE_LOGIN: 'none' }, () => assert.rejects(requireClaudeSubscription({ command }), namesSignIn(/not logged in/)))();
+});
+
+test('a missing Claude Code names the sign-in command', async () => {
+  const original = process.env.PATH;
+  process.env.PATH = await tempDir();
+  try {
+    await assert.rejects(createClaudeRunner()({ prompt: 'x', schema: {} }), (error) => /was not found/.test(error.message) && error.message.endsWith(CLAUDE_SIGN_IN));
+  } finally {
+    process.env.PATH = original;
+  }
 });
 
 test('refuses to start Claude Code through a .cmd wrapper', async () => {
