@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentInterruptedError, inEmptyFolder, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
@@ -131,39 +131,48 @@ test('an attached sign-in runs in an empty folder that is removed afterwards and
   await assert.rejects(runAttachedProcess({ resolved: { command: 'ai-system-flow-missing-agent', prefixArgs: [], shell: false }, args: [], notInstalled: 'Not installed.' }), /Not installed\./);
 });
 
-// Starts a sign-in that runs for ms, and returns it once it has started, with its folder.
-async function attachedSignIn(ms) {
-  const started = path.join(await tempDir(), 'started');
+// Starts a sign-in that runs until the test writes release(), and returns it
+// once it has started, with its folder. It records a SIGTERM it receives.
+async function attachedSignIn() {
+  const dir = await tempDir();
+  const [started, released, received] = ['started', 'released', 'received'].map((name) => path.join(dir, name));
   let folder;
+  let settled = false;
+  const script = `
+    const fs = require('node:fs');
+    process.on('SIGTERM', (signal) => { fs.writeFileSync(${JSON.stringify(received)}, signal); process.exit(0); });
+    fs.writeFileSync(${JSON.stringify(started)}, '');
+    setInterval(() => { if (fs.existsSync(${JSON.stringify(released)})) process.exit(0); }, 20);
+  `;
   const signIn = inEmptyFolder((cwd) => {
     folder = cwd;
-    const script = `require('node:fs').writeFileSync(${JSON.stringify(started)}, ''); setTimeout(() => {}, ${ms});`;
     return runAttachedProcess({ resolved: node, args: ['-e', script], cwd });
-  });
+  }).finally(() => { settled = true; });
   for (let i = 0; i < 250 && !existsSync(started); i++) await delay(20);
   assert.ok(existsSync(started), 'the sign-in started');
-  return { signIn, folder };
+  return { signIn, folder, settled: () => settled, release: () => writeFileSync(released, ''), received };
 }
 
 test('a terminal signal waits for the sign-in to exit, then removes its folder and reports the interruption', signalsCatchable, async () => {
   const listeners = signalListeners();
-  const { signIn, folder } = await attachedSignIn(1000);
-  const started = Date.now();
+  const { signIn, folder, settled, release } = await attachedSignIn();
   // Sent to ai-system-flow only: the agent keeps running, as one that ignores Ctrl+C would.
   process.kill(process.pid, 'SIGINT');
+  await delay(300);
+  assert.equal(settled(), false, 'still waiting for the agent');
+  assert.equal(existsSync(folder), true, 'the folder is kept while the agent runs');
+  release();
   await assert.rejects(signIn, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
-  assert.ok(Date.now() - started >= 500, 'waited for the agent to exit');
   assert.equal(existsSync(folder), false, 'the folder was removed');
   assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
 });
 
 test('a SIGTERM is passed on to the sign-in', signalsCatchable, async () => {
   const listeners = signalListeners();
-  const { signIn, folder } = await attachedSignIn(10_000);
-  const started = Date.now();
+  const { signIn, folder, received } = await attachedSignIn();
   process.kill(process.pid, 'SIGTERM');
   await assert.rejects(signIn, (error) => error instanceof AgentInterruptedError && error.exitCode === 143);
-  assert.ok(Date.now() - started < 5000, 'the agent was stopped');
+  assert.equal(readFileSync(received, 'utf8'), 'SIGTERM', 'the agent received the SIGTERM');
   assert.equal(existsSync(folder), false, 'the folder was removed');
   assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
 });

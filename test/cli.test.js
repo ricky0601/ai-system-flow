@@ -100,13 +100,15 @@ test('agent login starts the agent\'s own sign-in only when it is needed', async
   const cwd = await tempDir();
   const signInFile = path.join(await tempDir(), 'codex-sign-in');
   const env = { ...await fakeCodexEnv(), FAKE_CODEX_SIGN_IN_FILE: signInFile, OPENAI_API_KEY: 'not a key' };
+  // The fake signs in only from an empty folder, so this file proves the project folder is not used.
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
 
-  for (const method of ['none', 'other']) {
+  for (const [method, args] of [['none', ['agent', 'login']], ['other', ['agent', 'login', '--device-auth']]]) {
     await rm(signInFile, { force: true });
-    const login = await run(['agent', 'login', '--device-auth'], cwd, { ...env, FAKE_CODEX_LOGIN: method });
+    const login = await run(args, cwd, { ...env, FAKE_CODEX_LOGIN: method });
     assert.equal(login.code, 0, login.stderr);
     assert.equal(login.stdout.trim(), 'Codex: logged in with ChatGPT.');
-    assert.equal(await readFile(signInFile, 'utf8'), 'login --device-auth', method);
+    assert.equal(await readFile(signInFile, 'utf8'), args.length === 2 ? 'login' : 'login --device-auth', method);
   }
 
   // Already signed in with ChatGPT: no new sign-in starts.
@@ -124,6 +126,10 @@ test('agent login starts the agent\'s own sign-in only when it is needed', async
   const wrong = await run(['agent', 'login'], cwd, { ...env, FAKE_CODEX_SIGN_IN_FILE: '', FAKE_CODEX_LOGIN: 'other' });
   assert.equal(wrong.code, 1);
   assert.equal(wrong.stdout.trim(), `Codex: logged in, but not with ChatGPT. ${CODEX_SIGN_IN}`);
+
+  const missing = await run(['agent', 'login'], cwd, { ...env, PATH: await tempDir() });
+  assert.equal(missing.code, 1);
+  assert.equal(missing.stderr.trim(), `Error: Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`);
 
   const help = (await run(['--help'], cwd)).stdout;
   assert.match(help, /agent login --device-auth/);
@@ -205,9 +211,17 @@ test('agent status and start follow the agent set in the config', { skip: proces
   const apiKey = await run(['agent', 'status'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'apikey' });
   assert.equal(apiKey.code, 1);
   assert.equal(apiKey.stdout.trim(), `Claude Code: logged in, but not with a Claude subscription. ${CLAUDE_SIGN_IN}`);
-  const login = await run(['agent', 'login'], cwd, env);
+  // Already signed in with a subscription: a sign-in that would fail is not started.
+  const login = await run(['agent', 'login'], cwd, { ...env, FAKE_CLAUDE_SIGN_IN: 'fail' });
   assert.equal(login.code, 0, login.stderr);
   assert.equal(login.stdout.trim(), 'Claude Code: logged in with a Claude subscription.');
+  const failed = await run(['agent', 'login'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'apikey', FAKE_CLAUDE_SIGN_IN: 'fail' });
+  assert.equal(failed.code, 1);
+  assert.equal(failed.stderr.trim(), `Error: Claude Code sign-in did not complete. ${CLAUDE_SIGN_IN}`);
+  // The fake signs in only from an empty folder, though the project folder has files.
+  const stillApiKey = await run(['agent', 'login'], cwd, { ...env, FAKE_CLAUDE_LOGIN: 'apikey' });
+  assert.equal(stillApiKey.code, 1);
+  assert.equal(stillApiKey.stdout.trim(), `Claude Code: logged in, but not with a Claude subscription. ${CLAUDE_SIGN_IN}`);
   const deviceAuth = await run(['agent', 'login', '--device-auth'], cwd, env);
   assert.equal(deviceAuth.code, 1);
   assert.match(deviceAuth.stderr, /"--device-auth" is not available for Claude Code/);
@@ -250,6 +264,10 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
   const failed = await run(['agent', 'login'], cwd, { ...env, FAKE_AGY_LOGIN: 'fail' });
   assert.equal(failed.code, 1);
   assert.equal(failed.stderr.trim(), `Error: Antigravity CLI sign-in did not complete. ${ANTIGRAVITY_SIGN_IN}`);
+  const deviceAuth = await run(['agent', 'login', '--device-auth'], cwd, env);
+  assert.equal(deviceAuth.code, 1);
+  assert.match(deviceAuth.stderr, /"--device-auth" is not available for Antigravity CLI/);
+  await assert.rejects(access(signInFile), { code: 'ENOENT' });
   const login = await run(['agent', 'login'], cwd, env);
   assert.equal(login.code, 0, login.stderr);
   assert.equal(login.stdout.trim(), 'Antigravity CLI: logged in with a Google account.');

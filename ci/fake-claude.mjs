@@ -18,7 +18,7 @@ if (command === 'auth status --json') {
   process.exitCode = login === 'none' || login === 'failing' ? 1 : 0;
 } else if (command === 'auth login --claudeai') {
   // The interactive sign-in must start in an empty folder; it prints nothing here.
-  process.exitCode = readdirSync('.').length === 0 && process.env.FAKE_CLAUDE_LOGIN !== 'fail' ? 0 : 1;
+  process.exitCode = readdirSync('.').length === 0 && process.env.FAKE_CLAUDE_SIGN_IN !== 'fail' ? 0 : 1;
 } else if (args[0] !== '-p') {
   process.exitCode = 99;
 } else if (process.env.FAKE_CLAUDE_HANG) {
