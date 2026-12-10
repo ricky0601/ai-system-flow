@@ -7,7 +7,10 @@ const command = args.join(' ');
 const print = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 
 // process.exitCode instead of process.exit(), so piped output is flushed.
-if (command === 'auth status --json') {
+if (command === 'auth status --json' && readdirSync('.').length > 0) {
+  // The status check must run in an empty folder too.
+  process.exitCode = 3;
+} else if (command === 'auth status --json') {
   const login = process.env.FAKE_CLAUDE_LOGIN ?? 'subscription';
   print(login === 'none'
     ? { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }

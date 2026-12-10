@@ -177,7 +177,8 @@ export function resolveClaudeCommand({ platform = process.platform, env = proces
 
 /** method is 'subscription' for a Claude.ai login on Anthropic's own API, else 'other'. */
 export async function getClaudeLoginStatus({ command } = {}) {
-  const { code, stdout } = await runClaude(['auth', 'status', '--json'], { command });
+  // Like every launch, in an empty folder rather than the project.
+  const { code, stdout } = await inEmptyFolder((cwd) => runClaude(['auth', 'status', '--json'], { command, cwd }));
   if (code !== 0) return { loggedIn: false, method: null };
   let status;
   try {
