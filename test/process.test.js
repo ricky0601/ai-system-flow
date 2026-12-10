@@ -29,9 +29,10 @@ const failures = [
   ['SIGINT', (error) => error instanceof AgentInterruptedError && error.exitCode === 130],
   ['SIGTERM', (error) => error instanceof AgentInterruptedError && error.exitCode === 143],
   ['SIGHUP', (error) => error instanceof AgentInterruptedError && error.exitCode === 129],
+  ['SIGQUIT', (error) => error instanceof AgentInterruptedError && error.exitCode === 131],
 ];
 const posixOnly = { skip: !['darwin', 'linux'].includes(process.platform) };
-const signalListeners = () => ['SIGINT', 'SIGTERM', 'SIGHUP'].map((signal) => process.listenerCount(signal));
+const signalListeners = () => ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'].map((signal) => process.listenerCount(signal));
 
 for (const [mode, expectedError] of failures) {
   test(`a POSIX agent ${mode} stops its process group`, posixOnly, async () => {
