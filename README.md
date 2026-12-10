@@ -92,7 +92,7 @@ Ctrl+C during `agent login` cancels the sign-in. The signal is passed on to the 
 - One agent CLI:
   - [Codex CLI](https://github.com/openai/codex) (`npm install -g @openai/codex`) signed in with ChatGPT, or
   - [Claude Code](https://code.claude.com) signed in with a Claude subscription (Pro, Max, Team, or Enterprise). Tested with 2.1.322; a version without `--safe-mode` stops with an error instead of running unisolated, or
-  - [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) signed in with a personal Google account. Tested with 1.5.27. Its installer adds its folder to `PATH` in your shell profile. On Windows, use a drive-qualified or UNC `PATH` entry containing the native `agy.exe`.
+  - [Antigravity CLI](https://antigravity.google/docs/getting-started) (`agy`) signed in with a personal Google account. Tested with 1.5.27; `start` warns about a version outside 1.5.27 or later 1.5.x but still runs, and the run-time checks stop a session that no longer starts locked. Its installer adds its folder to `PATH` in your shell profile. On Windows, use a drive-qualified or UNC `PATH` entry containing the native `agy.exe`.
 - macOS, Linux, or Windows. Tests run in CI on Linux and Windows, including how each agent is started on Windows, and locally on macOS; full analyses have been run on macOS with Codex and with Claude Code.
 
 ## Contributing

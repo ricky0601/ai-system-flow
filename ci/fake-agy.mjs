@@ -53,7 +53,11 @@ const refuse = (reason) => {
 };
 
 // process.exitCode instead of process.exit(), so piped output is flushed.
-if (args.includes('usage')) {
+if (args.length === 1 && args[0] === '--version') {
+  if (!emptyFolder()) refuse('version check outside an empty folder');
+  else if (leakedEnv()) refuse(`version check with ${leakedEnv()} set`);
+  else process.stdout.write(`${process.env.FAKE_AGY_VERSION ?? '1.5.27'}\n`);
+} else if (args.includes('usage')) {
   const login = process.env.FAKE_AGY_LOGIN;
   const { modelProvider, useG1Credits } = settings();
   if (args.length !== 4 || args[0] !== '--settings' || args[2] !== 'usage' || args[3] !== '--json' || modelProvider !== '' || useG1Credits !== false) {

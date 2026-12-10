@@ -135,7 +135,8 @@ Mac for changes that could behave differently there, and add `macos-latest` back
 - `test/fixtures/agy-transcript.json` is a recorded real agy run made with the current
   `SESSION_SETTINGS` and extraction schema. Its test fails once either changes. Re-record it
   locally with a signed-in agy: `node ci/record-agy-transcript.mjs [path to agy]` (one model call,
-  synthetic project file).
+  synthetic project file). After verifying a new agy version, widen the tested range in
+  `untestedAntigravityVersion` and `TESTED_VERSIONS` in `src/agents/antigravity.js`.
 
 ## Git and releases
 
