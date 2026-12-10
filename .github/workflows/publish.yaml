@@ -34,6 +34,9 @@ jobs:
     steps:
       - name: Check the version
         run: |
+          # Without pipefail, a failed lookup piped into jq would leave an empty
+          # version that passes the comparisons below.
+          set -o pipefail
           version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_REF_NAME" --jq .content | base64 -d | jq -r .version)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
             echo "Tag $GITHUB_REF_NAME does not match package.json $version"
@@ -44,6 +47,10 @@ jobs:
           esac
           # Equal is allowed so that a re-run after a successful publish can finish the release.
           latest=$(curl -fsS https://registry.npmjs.org/ai-system-flow/latest | jq -r .version)
+          if ! printf "%s" "$latest" | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"; then
+            echo "Could not read the latest version on npm (got \"$latest\")."
+            exit 1
+          fi
           if [ "$(printf '%s\n%s\n' "$latest" "$version" | sort -V | head -n 1)" != "$latest" ]; then
             echo "$version is lower than the latest version on npm ($latest)."
             exit 1
