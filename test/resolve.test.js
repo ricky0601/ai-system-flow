@@ -7,6 +7,8 @@ import { resolveClaudeCommand } from '../src/agents/claude.js';
 import { resolveCodexCommand } from '../src/agents/codex.js';
 import { agentEnv, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
 import { getClaudeLoginStatus } from '../src/agents/claude.js';
+import { windowsSystemProgram } from '../src/agents/resolve.js';
+import { browserCommand } from '../src/cli.js';
 import { tempDir } from './helpers.js';
 
 const only = (...files) => (file) => files.includes(file);
@@ -111,6 +113,21 @@ test('a found-only-inside agent is never started, and the message names the file
   await assert.rejects(runAttachedProcess({ ...options, shellRefused: 'refused' }), { name: 'AgentError', message });
   // Claude Code reports it too, not as a refused claude.cmd wrapper.
   await assert.rejects(getClaudeLoginStatus({ command: resolved }), { message: message.replaceAll('Codex', 'Claude Code') });
+});
+
+test('opens the browser and stops Windows runs with system programs, never from the project', () => {
+  const url = 'http://127.0.0.1:4317';
+  assert.equal(browserCommand(url, { platform: 'darwin', env: { PATH: '/work/app/node_modules/.bin' } }).command, '/usr/bin/open');
+  const win = browserCommand(url, { platform: 'win32', env: { SystemRoot: 'D:\\Win', Path: 'C:\\app\\node_modules\\.bin' } });
+  assert.deepEqual([win.command, win.args], ['D:\\Win\\System32\\cmd.exe', ['/c', 'start', '', url]]);
+  assert.equal(windowsSystemProgram('taskkill.exe', { SYSTEMROOT: 'C:\\WINDOWS' }), 'C:\\WINDOWS\\System32\\taskkill.exe');
+  assert.equal(windowsSystemProgram('taskkill.exe', { SystemRoot: 'Windows' }), 'C:\\Windows\\System32\\taskkill.exe', 'a relative SystemRoot is not used');
+
+  const env = { PATH: '/work/app/node_modules/.bin:.:/usr/bin' };
+  const linux = browserCommand(url, { platform: 'linux', env, projectRoot: '/work/app', exists: () => true });
+  assert.deepEqual([linux.command, linux.args, linux.env.PATH], ['/usr/bin/xdg-open', [url], '/usr/bin']);
+  assert.equal(browserCommand(url, { platform: 'linux', env: { PATH: '/work/app/node_modules/.bin' }, projectRoot: '/work/app', exists: () => true }), null);
+  assert.equal(browserCommand(url, { platform: 'linux', env, projectRoot: '/work/app', exists: () => false }), null);
 });
 
 test('follows real symlinks in both directions', { skip: process.platform === 'win32' && 'needs POSIX symlinks' }, async () => {

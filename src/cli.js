@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { AGENTS } from './agents/index.js';
-import { AgentInterruptedError } from './agents/process.js';
+import { agentEnv, AgentInterruptedError } from './agents/process.js';
+import { isExecutableFile, resolveOnPath, windowsSystemProgram } from './agents/resolve.js';
 import { analyzeProject, ANALYSIS_VERSION, formatDuration } from './analyze.js';
 import { createFileCache } from './cache.js';
 import { CONFIG_FILE, loadAgentSetting, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
@@ -178,16 +179,31 @@ async function start({ cwd, flags, out }) {
     throw error;
   }
   out(`ai-system-flow is running at ${server.url} (press Ctrl+C to stop)`);
-  if (!flags.has('--no-open')) openBrowser(server.url);
+  if (!flags.has('--no-open')) openBrowser(server.url, cwd);
   return 0;
 }
 
-function openBrowser(url) {
-  const [command, args] =
-    process.platform === 'darwin' ? ['open', [url]]
-    : process.platform === 'win32' ? ['cmd', ['/c', 'start', '', url]]
-    : ['xdg-open', [url]];
-  const child = spawn(command, args, { stdio: 'ignore', detached: true });
+/**
+ * How to open url in the browser, never with a program from the analyzed
+ * project: npx puts its node_modules/.bin first on PATH. macOS and Windows use
+ * the system's own program; xdg-open is looked up like an agent CLI and runs
+ * with the checked PATH. null when there is no xdg-open outside the project.
+ */
+export function browserCommand(url, { platform = process.platform, env = process.env, projectRoot, exists = isExecutableFile } = {}) {
+  if (platform === 'darwin') return { command: '/usr/bin/open', args: [url], env };
+  if (platform === 'win32') return { command: windowsSystemProgram('cmd.exe', env), args: ['/c', 'start', '', url], env };
+  const resolved = resolveOnPath({ platform, env, projectRoot, candidate(dir, p) {
+    const file = p.join(dir, 'xdg-open');
+    return exists(file) ? { resolved: { command: file, prefixArgs: [], shell: false }, files: [file] } : null;
+  } });
+  if (!resolved?.command) return null;
+  return { command: resolved.command, args: [url], env: agentEnv(env, resolved) };
+}
+
+function openBrowser(url, projectRoot) {
+  const browser = browserCommand(url, { projectRoot });
+  if (!browser) return;
+  const child = spawn(browser.command, browser.args, { env: browser.env, stdio: 'ignore', detached: true });
   child.on('error', () => {});
   child.unref();
 }

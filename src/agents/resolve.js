@@ -95,6 +95,16 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
   return null;
 }
 
+/**
+ * A program in Windows' System32 folder by its full path. spawn() would search
+ * the current folder and PATH, where npx puts the project's node_modules/.bin.
+ */
+export function windowsSystemProgram(name, env = process.env) {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'SYSTEMROOT');
+  const root = key && isFullyQualified(env[key], 'win32') ? env[key] : 'C:\\Windows';
+  return path.win32.join(root, 'System32', name);
+}
+
 export function insideProjectMessage(label, file) {
   return `Refusing to run ${label} from inside the analyzed project: ${file}. Install ${label} outside the project and make sure it is on PATH.`;
 }
