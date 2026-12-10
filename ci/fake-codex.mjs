@@ -2,7 +2,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
-if (args[0] === 'login') {
+if (args.join(' ') === 'login status') {
   console.log('Logged in using ChatGPT');
   process.exit(0);
 }
