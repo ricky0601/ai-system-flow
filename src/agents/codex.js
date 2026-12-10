@@ -14,7 +14,7 @@ const ALLOWED_ITEM_TYPES = new Set(['agent_message', 'reasoning', 'todo_list']);
 // Every message that needs a sign-in names both ways to start it.
 export const CODEX_SIGN_IN = 'Sign in with "ai-system-flow agent login" or "codex login" (add "--device-auth" to either on a remote or headless machine).';
 // A plain codex.cmd can only run through cmd.exe, which would then be the attached process.
-const SHIM_SIGN_IN = 'Codex was found only as a codex.cmd wrapper, which "ai-system-flow agent login" does not start through a shell. Sign in with "codex login" (add "--device-auth" on a remote or headless machine).';
+const SHIM_SIGN_IN = 'The codex found on PATH is a codex.cmd wrapper, which "ai-system-flow agent login" does not start through a shell. Sign in with "codex login" (add "--device-auth" on a remote or headless machine).';
 const NOT_INSTALLED = `Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`;
 
 /** The environment Codex runs with. Names match in any case, as Windows reads them. */
