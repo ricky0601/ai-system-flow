@@ -152,4 +152,8 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   already on npm is not published again, and a public release is left untouched. Prereleases and
   versions lower than npm's `latest` are refused. Edit the notes afterwards for user-facing
   highlights and upgrade notes.
+- Workflow actions are pinned to full commit SHAs with the version as a comment, and updated only
+  through Dependabot pull requests (`.github/dependabot.yml`). The npm version that `publish`
+  installs is pinned too; bump it by hand. Never use a tag or a version range in a job that can
+  publish.
 - User-visible changes update `README.md` in the same change.

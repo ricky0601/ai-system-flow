@@ -1,0 +1,9 @@
+# Actions are pinned to commit SHAs (#10). Dependabot proposes updates as pull
+# requests, changing the SHA and its version comment together. The npm version
+# in publish.yaml is pinned in a run line, which Dependabot does not update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
