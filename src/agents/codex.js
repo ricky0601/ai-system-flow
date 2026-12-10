@@ -100,7 +100,8 @@ export function resolveCodexCommand({ platform = process.platform, env = process
 }
 
 export async function getCodexLoginStatus() {
-  const { code, stdout, stderr } = await runCodex(['login', 'status']);
+  // Like every launch, in an empty folder rather than the project.
+  const { code, stdout, stderr } = await inEmptyFolder((cwd) => runCodex(['login', 'status'], { cwd }));
   if (code !== 0) return { loggedIn: false, method: null };
   return { loggedIn: true, method: /Logged in using ChatGPT/i.test(`${stdout}\n${stderr}`) ? 'chatgpt' : 'other' };
 }

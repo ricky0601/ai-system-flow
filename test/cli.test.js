@@ -27,7 +27,10 @@ async function fakeCodexEnv() {
       const args = process.argv.slice(2).join(' ');
       // When set, the account is signed in with ChatGPT once this file exists.
       const signInFile = process.env.FAKE_CODEX_SIGN_IN_FILE;
-      if (args === 'login status') {
+      if (args === 'login status' && fs.readdirSync('.').length) {
+        // The status check must run in an empty folder too.
+        process.exit(3);
+      } else if (args === 'login status') {
         const login = signInFile && fs.existsSync(signInFile) ? 'chatgpt' : process.env.FAKE_CODEX_LOGIN;
         if (login === 'none') process.exit(1);
         console.log(login === 'chatgpt' ? 'Logged in using ChatGPT' : 'Logged in using an API key');
