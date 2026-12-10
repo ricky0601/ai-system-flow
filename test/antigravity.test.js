@@ -268,6 +268,20 @@ test('a second signal forces a sign-in that keeps running', signalsCatchable, as
   assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
 });
 
+test('a signal during the version check cancels the run instead of warning', signalsCatchable, async () => {
+  const pidFile = path.join(await tempDir(), 'version.pid');
+  process.env.FAKE_AGY_VERSION_HANG = pidFile;
+  try {
+    const login = requireAntigravityLogin({ command });
+    for (let i = 0; i < 250 && !existsSync(pidFile); i++) await delay(20);
+    assert.ok(existsSync(pidFile), 'the version check started');
+    process.kill(process.pid, 'SIGINT');
+    await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
+  } finally {
+    delete process.env.FAKE_AGY_VERSION_HANG;
+  }
+});
+
 test('sends the prompt on stdin without API keys and returns the checked structured output', withEnv({ GEMINI_API_KEY: 'secret', AGY_ADC_AUTH: 'true', GOOGLE_CLOUD_PROJECT: 'p', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
   const prompt = 'Line one\n"quoted" & <tag> | 100% 한국어\n@Component @/etc/hosts\n/help';
   const { output, usage } = await createAntigravityRunner({ command })({ prompt, schema: SCHEMA });

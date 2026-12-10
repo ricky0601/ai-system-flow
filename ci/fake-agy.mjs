@@ -56,6 +56,10 @@ const refuse = (reason) => {
 if (args.length === 1 && args[0] === '--version') {
   if (!emptyFolder()) refuse('version check outside an empty folder');
   else if (leakedEnv()) refuse(`version check with ${leakedEnv()} set`);
+  else if (process.env.FAKE_AGY_VERSION_HANG) {
+    writeFileSync(process.env.FAKE_AGY_VERSION_HANG, String(process.pid));
+    setInterval(() => {}, 1000);
+  }
   else process.stdout.write(`${process.env.FAKE_AGY_VERSION ?? '1.5.27'}\n`);
 } else if (args.includes('usage')) {
   const login = process.env.FAKE_AGY_LOGIN;

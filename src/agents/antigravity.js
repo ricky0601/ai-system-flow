@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { schemaProblem } from '../validate.js';
-import { AgentError, runAgentProcess } from './process.js';
+import { AgentError, AgentInterruptedError, runAgentProcess } from './process.js';
 
 const COMMAND = 'agy';
 const LABEL = 'Antigravity CLI';
@@ -221,7 +221,9 @@ async function warnIfUntestedVersion({ command }) {
   try {
     const { code, stdout } = await inEmptyFolder((cwd) => runAgy(['--version'], { command, cwd, timeoutMs: STATUS_TIMEOUT_MS }));
     version = untestedAntigravityVersion(code === 0 ? stdout : '');
-  } catch {
+  } catch (error) {
+    // A cancelled check cancels the run; only a failed one becomes a warning.
+    if (error instanceof AgentInterruptedError) throw error;
     version = 'unknown';
   }
   if (version) {
