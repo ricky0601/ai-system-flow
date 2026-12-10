@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { insideProjectMessage, windowsSystemProgram } from './resolve.js';
+import { refusedMessage, windowsSystemProgram } from './resolve.js';
 
 export class AgentError extends Error {
   constructor(message) {
@@ -61,7 +61,8 @@ export async function inEmptyFolder(fn) {
  */
 function refuse(resolved, { label, notInstalled }) {
   if (!resolved) return new AgentError(notInstalled);
-  if (resolved.insideProject) return new AgentError(insideProjectMessage(label, resolved.insideProject));
+  const refused = refusedMessage(label, resolved);
+  if (refused) return new AgentError(refused);
   return null;
 }
 

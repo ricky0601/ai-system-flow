@@ -168,6 +168,18 @@ assert.ok(!existsSync(plantedMarker), 'the codex.cmd in the project never ran');
 const junction = path.join(base, 'tools junction');
 await symlink(projectBin, junction, 'junction');
 assert.deepEqual(resolveAntigravityCommand({ env: { Path: junction }, projectRoot: project }), { insideProject: path.join('node_modules', '.bin', 'agy.exe') });
+// Analyzing one package of a workspace: npx also adds the root's node_modules\.bin.
+const workspace = path.join(base, 'Work Space');
+const rootBin = path.join(workspace, 'node_modules', '.bin');
+const workspacePackage = path.join(workspace, 'packages', 'web');
+await mkdir(rootBin, { recursive: true });
+await mkdir(workspacePackage, { recursive: true });
+await writeFile(path.join(rootBin, 'codex.cmd'), `@echo off\r\necho started> "${plantedMarker}"\r\necho Logged in using ChatGPT\r\n`);
+lines.length = 0;
+process.env.PATH = rootBin;
+assert.equal(await main(['agent', 'status'], { cwd: workspacePackage, out: (line) => lines.push(line), err: (line) => lines.push(line) }), 1);
+assert.deepEqual(lines, [`Error: Refusing to run Codex from node_modules/.bin above the analyzed project: ${path.join(rootBin, 'codex.cmd')}. Install Codex outside the project (for example globally) and make sure it is on PATH.`]);
+assert.ok(!existsSync(plantedMarker), 'the codex.cmd in the workspace root never ran');
 process.env.PATH = originalPath;
 console.log('ok - agents inside the project are not run');
 

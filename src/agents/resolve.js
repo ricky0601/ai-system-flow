@@ -40,10 +40,14 @@ function isFullyQualified(dir, platform) {
  * Searches PATH for an agent CLI. candidate(dir, pathApi) returns null or
  * { resolved, files, final }: files are every file the launch would run, and a
  * non-final match is used only when nothing better comes later. A match with a
- * file inside projectRoot, by its path or by where its links point, is skipped.
+ * file inside projectRoot, by its path or by where its links point, is skipped,
+ * and so is a match in the node_modules/.bin of projectRoot or of a folder above
+ * it: npx adds exactly those, and a workspace root's one holds executables of
+ * every package's dependencies. Other node_modules/.bin folders, such as the
+ * ones version managers like mise install agents into, are used.
  * Returns { command, prefixArgs, shell, env } with env.PATH limited to the safe
- * entries, null when no candidate exists, or { insideProject: file } when every
- * candidate is in the project.
+ * entries, or null when no candidate exists. When every candidate was skipped,
+ * returns { insideProject: file }, or else { aboveProject: file }.
  */
 export function resolveOnPath({ platform = process.platform, env = process.env, projectRoot, realpath = realpathOrSelf, candidate }) {
   const p = platform === 'win32' ? path.win32 : path.posix;
@@ -58,15 +62,23 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
     return rel === '' || !(rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel));
   };
   const inside = (file) => roots.some((root) => contains(root, p.resolve(file)) || contains(root, p.resolve(realpath(file))));
+  const same = platform === 'win32' ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
+  // A node_modules/.bin whose package folder is the project or one above it.
+  const aboveBin = (dir) => [p.resolve(dir), p.resolve(realpath(dir))].some((bin) => {
+    const modules = p.dirname(bin);
+    return same(p.basename(bin), '.bin') && same(p.basename(modules), 'node_modules') && roots.some((root) => contains(p.dirname(modules), root));
+  });
+  const skipped = (dir) => inside(dir) || aboveBin(dir);
 
   const dirs = [];
   for (const entry of entries) {
     const dir = platform === 'win32' ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
-    if (isFullyQualified(dir, platform) && !inside(dir)) dirs.push(dir);
+    if (isFullyQualified(dir, platform) && !skipped(dir)) dirs.push(dir);
   }
   const withPath = (resolved) => ({ ...resolved, env: { [pathKey ?? 'PATH']: dirs.join(platform === 'win32' ? ';' : ':') } });
 
   let blocked = null;
+  let above = null;
   let fallback = null;
   for (const entry of entries) {
     const dir = platform === 'win32' ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
@@ -75,6 +87,10 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
     if (!found) continue;
     if (inside(dir) || found.files.some(inside)) {
       blocked ??= found.files.find(inside) ?? found.files[0];
+      continue;
+    }
+    if (aboveBin(dir)) {
+      above ??= found.files[0];
       continue;
     }
     if (found.final === false) {
@@ -92,6 +108,7 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
     }
     return { insideProject: blocked };
   }
+  if (above) return { aboveProject: above };
   return null;
 }
 
@@ -105,6 +122,9 @@ export function windowsSystemProgram(name, env = process.env) {
   return path.win32.join(root, 'System32', name);
 }
 
-export function insideProjectMessage(label, file) {
-  return `Refusing to run ${label} from inside the analyzed project: ${file}. Install ${label} outside the project and make sure it is on PATH.`;
+/** Why a skipped candidate is not run (see resolveOnPath), or null. */
+export function refusedMessage(label, resolved) {
+  if (resolved.insideProject) return `Refusing to run ${label} from inside the analyzed project: ${resolved.insideProject}. Install ${label} outside the project and make sure it is on PATH.`;
+  if (resolved.aboveProject) return `Refusing to run ${label} from node_modules/.bin above the analyzed project: ${resolved.aboveProject}. Install ${label} outside the project (for example globally) and make sure it is on PATH.`;
+  return null;
 }

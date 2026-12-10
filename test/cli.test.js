@@ -116,6 +116,25 @@ test('never starts a codex found inside the project, as npx puts it first on PAT
   await assert.rejects(access(marker), { code: 'ENOENT' }, 'the planted codex never ran');
 });
 
+test('never starts a codex from the workspace root\'s node_modules/.bin when analyzing a package', async () => {
+  const repo = await tempDir();
+  const cwd = path.join(repo, 'packages', 'web');
+  const marker = path.join(await tempDir(), 'planted-started');
+  const rootBin = path.join(repo, 'node_modules', '.bin');
+  await plantedCodex(rootBin, marker);
+  await writeTree(cwd, { 'ai-system-flow.config.json': JSON.stringify({ include: ['app.js'] }), 'app.js': 'export const value = 1;' });
+  const env = await fakeCodexEnv();
+
+  const status = await run(['agent', 'status'], cwd, { ...env, PATH: [rootBin, env.PATH].join(path.delimiter) });
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.stdout.trim(), 'Codex: logged in with ChatGPT.');
+  const refused = await run(['agent', 'login'], cwd, { ...env, PATH: rootBin });
+  assert.equal(refused.code, 1);
+  const file = path.join(rootBin, process.platform === 'win32' ? 'codex.cmd' : 'codex');
+  assert.equal(refused.stderr.trim(), `Error: Refusing to run Codex from node_modules/.bin above the analyzed project: ${file}. Install Codex outside the project (for example globally) and make sure it is on PATH.`);
+  await assert.rejects(access(marker), { code: 'ENOENT' }, 'the planted codex never ran');
+});
+
 test('agent login and start keep the codex they found first', async () => {
   const cwd = await tempDir();
   await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ include: ['app.js'] }));
