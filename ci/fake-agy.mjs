@@ -152,6 +152,11 @@ if (args.length === 1 && args[0] === '--version') {
     if (mode === 'subagent') {
       step({ step_index: 1, state: 'DONE', step_type: 'subagent', subagent_info: { subagents: [{ type_name: 'self' }] } });
     }
+    if (mode === 'auth') {
+      print({ event: 'result', result: { conversation_id: id, status: 'ERROR', response: '', error: 'Please sign in to continue.', num_turns: 1 } });
+      process.exitCode = 1;
+      return;
+    }
     if (mode === 'quota') {
       print({ event: 'result', result: { conversation_id: id, status: 'ERROR', response: '', error: 'RESOURCE_EXHAUSTED: weekly quota reached', num_turns: 1 } });
       process.exitCode = 1;

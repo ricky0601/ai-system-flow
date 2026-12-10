@@ -155,7 +155,7 @@ test('fails closed on hooks, extra tools, tool calls, API keys, unreadable outpu
     ['apikey', /API key/],
     ['bareinit', /did not report its tools/],
     ['garbage', /not a stream-json event/],
-    ['auth', /Claude Code authentication failed/],
+    ['auth', /Claude Code authentication failed\. Sign in with your Claude account with "claude auth login --claudeai"\.$/],
     ['credits', /The model "sonnet" needs usage credits on your Claude plan/],
   ]) {
     await withEnv({ FAKE_CLAUDE_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: {} }), pattern, mode))();
