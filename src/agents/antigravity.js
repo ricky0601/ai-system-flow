@@ -99,7 +99,7 @@ export function inspectAntigravityEvent(event, state, schema) {
   if (type === 'step_update') {
     if (!state.initialized) throw new AgentError(`${LABEL} did not report its session setup. The analysis was stopped.`);
     const step = event.step_update;
-    if (!STEP_TYPES.has(step?.step_type) || step.tool_info !== undefined || step.subagent_info !== undefined) {
+    if (!STEP_TYPES.has(step?.step_type) || step.tool_name !== undefined || step.tool_info !== undefined || step.subagent_info !== undefined) {
       throw new AgentError(`${LABEL} attempted a disallowed action (${step?.tool_name || step?.step_type || 'unknown step'}). The analysis was stopped.`);
     }
     return;

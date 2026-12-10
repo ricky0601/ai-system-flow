@@ -296,6 +296,7 @@ test('fails closed on tools, subagents, an unlocked session, unreadable output, 
   const run = createAntigravityRunner({ command });
   for (const [mode, pattern] of [
     ['tool', /disallowed action \(run_command\)/],
+    ['toolname', /disallowed action \(search_web\)/],
     ['subagent', /disallowed action \(subagent\)/],
     ['unlocked', /locked permission settings \(request-review\)/],
     ['noschema', /expected response format/],
