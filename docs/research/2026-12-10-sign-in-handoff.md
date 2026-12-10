@@ -85,4 +85,10 @@ Then `npm version minor`, `git push --follow-tags`, and edit the release notes (
 - `326cfa6` on `fix/sign-in-guidance` (local, not pushed): `agent login` restored as described
   above; `npm test` passes on macOS. `ci/windows-smoke.mjs` now runs the attached sign-in for
   all three agents instead of the per-shell agy commands; not yet run on Windows.
-- Remaining: four-reviewer self-review, push so Windows CI runs, then merge #15.
+- Four-reviewer self-review done (NEEDS_FIXES). Fixed on the branch: no shell for sign-in,
+  both commands in failure messages, agy unverified-check message, wait after a kill error,
+  stronger tests, Codex env names in any case, Codex/Claude status in an empty folder, README
+  Cloud billing wording. Rejected: agy Cloud account switching (user's job), child-only signal
+  as interruption. Split out: #16 (project-local agent executables).
+- Remaining: Windows CI green on the pushed fixes, then merge #15; PR title still describes the
+  old PowerShell guidance.
