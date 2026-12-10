@@ -157,6 +157,10 @@ if (args.length === 1 && args[0] === '--version') {
     if (mode === 'tool') {
       step({ step_index: 1, state: 'ACTIVE', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'id' } } });
     }
+    if (mode === 'toolname') {
+      // A tool marker on a step type that is otherwise allowed.
+      step({ step_index: 1, state: 'ACTIVE', step_type: 'agent_response', tool_name: 'search_web' });
+    }
     if (mode === 'subagent') {
       step({ step_index: 1, state: 'DONE', step_type: 'subagent', subagent_info: { subagents: [{ type_name: 'self' }] } });
     }
