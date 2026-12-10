@@ -135,23 +135,31 @@ await writeFile(recorder, 'process.stdout.write(JSON.stringify(process.argv.slic
 const signInDir = path.join(base, 'sign in');
 await mkdir(signInDir);
 const signInLines = antigravitySignIn('win32').split('\n');
-const shellLine = (label) => signInLines.find((line) => line.trimStart().startsWith(`${label}:`)).replace(/^\s*[^:]+:\s*/, '');
+// Each command is printed alone on the line after its shell's label, as it is pasted.
+const commandFor = (label) => signInLines[signInLines.findIndex((line) => line.trim() === `${label}:`) + 1].trim();
 const expectedSignInArgs = ['--settings', '{"modelProvider":""}'];
+const ran = (name, result) => {
+  assert.equal(result.error, undefined, `${name} started`);
+  assert.equal(result.status, 0, `${name} exited with ${result.status}: ${result.stderr}`);
+  return JSON.parse(result.stdout);
+};
 
-const cmdLine = shellLine('Command Prompt').replace(/^agy /, `"${process.execPath}" "${recorder}" `);
-assert.notEqual(cmdLine, shellLine('Command Prompt'), 'Command Prompt line starts with agy');
+const cmdLine = commandFor('Command Prompt').replace(/^agy /, `"${process.execPath}" "${recorder}" `);
+assert.notEqual(cmdLine, commandFor('Command Prompt'), 'Command Prompt command starts with agy');
 // /s strips only the outer quotes, so the rest reaches cmd exactly as typed.
 const viaCmd = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${cmdLine}"`], { cwd: signInDir, encoding: 'utf8', windowsVerbatimArguments: true });
-assert.deepEqual(JSON.parse(viaCmd.stdout), expectedSignInArgs, `Command Prompt: ${viaCmd.stderr}`);
+assert.deepEqual(ran('Command Prompt', viaCmd), expectedSignInArgs, 'Command Prompt');
 
-const psLine = shellLine('PowerShell').replace('agy --settings', `& '${process.execPath}' '${recorder}' --settings`);
-assert.notEqual(psLine, shellLine('PowerShell'), 'PowerShell line runs agy --settings');
+// The paths come from the environment, so no quote in them can change the script.
+const psLine = commandFor('PowerShell').replace('agy --settings', '& $env:ASF_NODE $env:ASF_RECORDER --settings');
+assert.notEqual(psLine, commandFor('PowerShell'), 'PowerShell command runs agy --settings');
+const psEnv = { ...process.env, ASF_NODE: process.execPath, ASF_RECORDER: recorder };
 const encoded = (script) => Buffer.from(script, 'utf16le').toString('base64');
 for (const shell of ['powershell.exe', 'pwsh.exe']) {
   const version = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded('$PSVersionTable.PSVersion.ToString()')], { encoding: 'utf8' });
   assert.equal(version.error, undefined, `${shell} is available`);
-  const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(psLine)], { cwd: signInDir, encoding: 'utf8' });
-  assert.deepEqual(JSON.parse(result.stdout), expectedSignInArgs, `${shell} ${version.stdout.trim()}: ${result.stderr}`);
+  const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(psLine)], { cwd: signInDir, env: psEnv, encoding: 'utf8' });
+  assert.deepEqual(ran(`${shell} ${version.stdout.trim()}`, result), expectedSignInArgs, shell);
   console.log(`ok - ${shell} ${version.stdout.trim()} passes the agy sign-in settings unchanged`);
 }
 console.log('ok - Command Prompt passes the agy sign-in settings unchanged');
