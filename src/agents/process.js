@@ -75,6 +75,9 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       // has exited. A second signal, or an agent that keeps running, is forced.
       if (interrupted) return forceStop();
       interrupted = signal;
+      // On Windows, kill() ends only the direct child, often a wrapper, and its
+      // exit would cancel the forced stop of the rest of the tree.
+      if (process.platform === 'win32') return stopTree(child);
       forceTimer = setTimeout(forceStop, STOP_WAIT_MS);
       child.kill(signal);
     };
