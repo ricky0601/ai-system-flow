@@ -42,8 +42,13 @@ for (const [name, withEntry, shell] of [['npm shim', true, false], ['plain shim'
   assert.equal(resolved.shell, shell, `${name}: shell`);
 
   assert.deepEqual(await getCodexLoginStatus(), { loggedIn: true, method: 'chatgpt' }, `${name}: login status`);
-  // The fake exits with 0 only for exactly "login --device-auth".
-  await loginCodex({ deviceAuth: true });
+  if (shell) {
+    // Signing in through cmd.exe would attach the shell, not Codex.
+    await assert.rejects(loginCodex({ deviceAuth: true }), /codex\.cmd wrapper, which "ai-system-flow agent login" does not start through a shell/, `${name}: sign-in refused`);
+  } else {
+    // The fake exits with 0 only for exactly "login --device-auth".
+    await loginCodex({ deviceAuth: true });
+  }
   const { output, usage } = await createCodexRunner()({ prompt, schema: { type: 'object' } });
   const expected = codexExecArgs({ workDir: 'W', schemaFile: 'S', outputFile: 'O' });
   assert.equal(output.args.length, expected.length, `${name}: argument count`);

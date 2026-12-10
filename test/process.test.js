@@ -126,6 +126,8 @@ test('an attached sign-in runs in an empty folder that is removed afterwards and
   assert.equal(code, 7);
   assert.equal(existsSync(folder), false, 'the folder was removed');
   await assert.rejects(runAttachedProcess({ resolved: null, args: [], notInstalled: 'Not installed.' }), /^AgentError: Not installed\.$/);
+  // The agent itself must be the attached process, never a shell in front of it.
+  await assert.rejects(runAttachedProcess({ resolved: { ...node, shell: true }, args: ['-e', ''], shellRefused: 'Needs a shell.' }), /^AgentError: Needs a shell\.$/);
   await assert.rejects(runAttachedProcess({ resolved: { command: 'ai-system-flow-missing-agent', prefixArgs: [], shell: false }, args: [], notInstalled: 'Not installed.' }), /Not installed\./);
 });
 
