@@ -107,7 +107,7 @@ export async function requireChatGptLogin() {
 /** Runs Codex's own sign-in in an empty folder, attached to the terminal. */
 export async function loginCodex({ deviceAuth = false } = {}) {
   const code = await inEmptyFolder((cwd) => runCodex(deviceAuth ? ['login', '--device-auth'] : ['login'], { cwd, attached: true }));
-  if (code !== 0) throw new AgentError('Codex sign-in did not complete.');
+  if (code !== 0) throw new AgentError(`Codex sign-in did not complete. ${CODEX_SIGN_IN}`);
 }
 
 export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {

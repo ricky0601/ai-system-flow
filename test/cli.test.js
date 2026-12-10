@@ -118,7 +118,7 @@ test('agent login starts the agent\'s own sign-in only when it is needed', async
   await rm(signInFile);
   const failed = await run(['agent', 'login'], cwd, { ...env, FAKE_CODEX_LOGIN: 'none', FAKE_CODEX_SIGN_IN: 'fail' });
   assert.equal(failed.code, 1);
-  assert.equal(failed.stderr.trim(), 'Error: Codex sign-in did not complete.');
+  assert.equal(failed.stderr.trim(), `Error: Codex sign-in did not complete. ${CODEX_SIGN_IN}`);
 
   // A sign-in that exits normally but leaves the wrong account says so.
   const wrong = await run(['agent', 'login'], cwd, { ...env, FAKE_CODEX_SIGN_IN_FILE: '', FAKE_CODEX_LOGIN: 'other' });
@@ -249,7 +249,7 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
 
   const failed = await run(['agent', 'login'], cwd, { ...env, FAKE_AGY_LOGIN: 'fail' });
   assert.equal(failed.code, 1);
-  assert.equal(failed.stderr.trim(), 'Error: Antigravity CLI sign-in did not complete.');
+  assert.equal(failed.stderr.trim(), `Error: Antigravity CLI sign-in did not complete. ${ANTIGRAVITY_SIGN_IN}`);
   const login = await run(['agent', 'login'], cwd, env);
   assert.equal(login.code, 0, login.stderr);
   assert.equal(login.stdout.trim(), 'Antigravity CLI: logged in with a Google account.');
@@ -265,6 +265,13 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
   assert.equal(unavailable.code, 1);
   assert.match(unavailable.stderr, /could not verify Antigravity CLI sign-in/);
   assert.doesNotMatch(unavailable.stdout, /not logged in/);
+  // An unverified sign-in is not taken as signed out: agy is not started, and its own command is named.
+  await rm(signInFile);
+  const unverified = await run(['agent', 'login'], cwd, { ...env, FAKE_AGY_LOGIN: 'unavailable' });
+  assert.equal(unverified.code, 1);
+  assert.match(unverified.stderr.trim(), /could not verify Antigravity CLI sign-in.*run "agy acp --login" from a folder outside the project\.$/);
+  await assert.rejects(access(signInFile), { code: 'ENOENT' });
+  await writeFile(signInFile, 'signed in');
 
   const blocked = await run(['start', '--no-open'], cwd, { ...env, FAKE_AGY_MODE: 'tool' });
   assert.equal(blocked.code, 1);

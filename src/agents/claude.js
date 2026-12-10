@@ -201,7 +201,7 @@ export async function requireClaudeSubscription({ command } = {}) {
 /** Runs Claude Code's own sign-in in an empty folder, attached to the terminal. */
 export async function loginClaude({ command } = {}) {
   const code = await inEmptyFolder((cwd) => runClaude(['auth', 'login', '--claudeai'], { command, cwd, attached: true }));
-  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete.`);
+  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete. ${CLAUDE_SIGN_IN}`);
 }
 
 /** command overrides the resolved CLI, for tests. */
