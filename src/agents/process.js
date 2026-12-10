@@ -14,9 +14,9 @@ export class AgentInterruptedError extends AgentError {
   }
 }
 
-// Signals that stop a run. SIGHUP comes from a closed terminal or SSH session.
-// SIGQUIT (Ctrl+\) no longer reaches a separate POSIX process group either.
-const STOP_SIGNALS = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
+// Signals that stop a POSIX run, whose process group no longer receives them
+// from the terminal. SIGHUP comes from a closed terminal or SSH session.
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
 // How long a stopped run waits for the agent to exit before reporting anyway.
 const STOP_WAIT_MS = 5000;
 
@@ -26,14 +26,10 @@ export function quoteWindowsArg(arg) {
   return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
 }
 
-// On Windows, killing a wrapper process would leave the native agent process
+// Windows only: killing a wrapper process would leave the native agent process
 // running, so the whole tree is ended.
 function stopTree(child) {
-  if (process.platform === 'win32' && child.pid) {
-    spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
-  } else {
-    child.kill('SIGTERM');
-  }
+  spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
 /**
