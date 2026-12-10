@@ -43,6 +43,20 @@ function parseJob(lines, name) {
   let current = null; // [holder, key] receiving nested lines
   let step = null;
   let inSteps = false;
+  // A step key: a "run: |" script or a "with"/"env" block receives the lines below it.
+  const stepKey = (line, where) => {
+    const [k, value] = key(line, where);
+    assert.ok(!(k in step), `duplicate key ${k} in a step of ${where}`);
+    if (k === 'run' && value === '|') {
+      step.run = '';
+      current = [step, 'run'];
+    } else if ((k === 'with' || k === 'env') && !value) {
+      step[k] = {};
+      current = [step[k], k];
+    } else {
+      step[k] = value;
+    }
+  };
   for (const line of lines.slice(start + 1)) {
     const indent = indentOf(line);
     if (!line.trim()) continue;
@@ -64,20 +78,9 @@ function parseJob(lines, name) {
       current = null;
       step = {};
       steps.push(step);
-      const [k, value] = key(line, where);
-      step[k] = value;
+      stepKey(line, where);
     } else if (indent === 8 && step) {
-      const [k, value] = key(line, where);
-      assert.ok(!(k in step), `duplicate key ${k} in a step of ${where}`);
-      if (k === 'run' && value === '|') {
-        step.run = '';
-        current = [step, 'run'];
-      } else if ((k === 'with' || k === 'env') && !value) {
-        step[k] = {};
-        current = [step[k], k];
-      } else {
-        step[k] = value;
-      }
+      stepKey(line, where);
     } else if (indent === 10 && step && (current?.[1] === 'with' || current?.[1] === 'env')) {
       const [k, value] = key(line, where);
       current[0][k] = value;
@@ -94,6 +97,14 @@ function parseJob(lines, name) {
 const SKIPS = ['if', 'continue-on-error', 'shell'];
 const skippable = (object) => SKIPS.filter((k) => k in object);
 const actions = (job) => job.steps.filter((step) => 'uses' in step).map(({ uses, with: inputs = {} }) => ({ uses, with: inputs }));
+
+test('publish runs only after the release checks pass', () => {
+  // release-draft holds the version checks; publish must wait for it and stop when it fails.
+  const publish = parseJob(readWorkflow('publish.yaml'), 'publish');
+  assert.equal(publish.keys.needs, 'release-draft');
+  assert.deepEqual(skippable(publish.keys), [], 'publish has no condition');
+  for (const step of publish.steps) assert.deepEqual(skippable(step), [], 'no publish step has a condition, may fail, or changes shell');
+});
 
 test('the release-toolchain check sets up the same actions and exact Node as the publish job', () => {
   const publish = parseJob(readWorkflow('publish.yaml'), 'publish');
