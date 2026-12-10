@@ -36,6 +36,26 @@ Reverse decision A of #12 in part: keep `agent login`, but as an **optional** th
 
 If step 1 fails: merge #15 as it is and keep manual instructions.
 
+### Results (agy 1.5.27, macOS, personal Gmail account, 2026-12-10)
+
+Run with a launcher equivalent to the plan: new empty temp folder, `antigravityEnv()`, attached
+stdio, no shell, `HOME` pointed at a fresh temp folder.
+
+| Check | Result |
+|---|---|
+| Fresh `HOME` is signed out | Yes: `usage --json` exits 1 with the sign-in message. Login state lives under `HOME`, not the keychain: `~/.gemini/antigravity-cli/antigravity-oauth-token` (mode 0600). |
+| 1. `agy acp --login` exits by itself | Yes. Prints a Google OAuth link, takes the pasted code, prints "Logged in as ...", exit 0. No TUI, no `/exit`. |
+| 2. Login used by status and analysis | Yes. `usage --json` returns `SUCCESS`, `num_turns: 0`, `command.name: "usage"`; `agent status` reports signed in; `start` analyzed a one-file project end to end (2 agent calls). |
+| 3. Run again when signed in | Starts a new sign-in (prints a new link); it does not check the existing login. `agent login` should check status first and skip agy when already signed in correctly. |
+| 4. Ctrl+C before the code | No agy process left; the existing login stays valid. The terminal's SIGINT also reached the launcher (node) and killed it before cleanup, leaving its temp folder: the real launcher must survive SIGINT while agy runs, then clean up. |
+| 5a. Saved `modelProvider: "gemini"`, no `GEMINI_API_KEY`, plain `agy acp --login` | Starts the sign-in normally: no override needed. |
+| 5b. `agy --settings '{"modelProvider":""}' acp --login` | Also starts the sign-in: the global flag is accepted before the subcommand. |
+| 5c. `agy acp --settings ... --login` | Rejected: `flags provided but not defined: -settings`, exit 1. |
+| 6. Account type | After a personal sign-in, `~/.gemini/antigravity-cli/cache/acp-auth-state.json` holds `{"methodId":"oauth-personal"}` (undocumented file). Workspace/Cloud accounts not tested. |
+| Windows | Not tested. |
+
+Conclusion: step 1 passed. Use `agy acp --login` without settings.
+
 ## Step 2: rework PR #15 (branch `fix/sign-in-guidance`, open, not merged)
 
 Keep: test commits (recovery messages, Claude hints), dead-code cleanup in `process.js` (re-check
@@ -58,3 +78,4 @@ Then `npm version minor`, `git push --follow-tags`, and edit the release notes (
 - Issue #13 (Ctrl+Z) open; land after the attached path is settled.
 - Issue #3 open (umbrella: more agent CLIs).
 - `docs/research/` files are committed on `fix/sign-in-guidance` (PR #15).
+- Step 1 verified on macOS (results above); next is step 2 in a new session.
