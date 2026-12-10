@@ -4,11 +4,12 @@
 // Code and the Antigravity CLI are checked for argument quoting, which
 // executables are run, and stopping.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { antigravityArgs, createAntigravityRunner, getAntigravityLoginStatus, resolveAntigravityCommand } from '../src/agents/antigravity.js';
+import { antigravityArgs, antigravitySignIn, createAntigravityRunner, getAntigravityLoginStatus, resolveAntigravityCommand } from '../src/agents/antigravity.js';
 import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, resolveClaudeCommand } from '../src/agents/claude.js';
 import { codexExecArgs, createCodexRunner, getCodexLoginStatus, resolveCodexCommand } from '../src/agents/codex.js';
 
@@ -124,8 +125,38 @@ const agyPid = Number(await readFile(agyPidFile, 'utf8'));
 assert.throws(() => process.kill(agyPid, 0), { code: 'ESRCH' }, 'hung agy process was stopped');
 console.log('ok - agy timeout stops the hung process');
 
-// The real package, when CI installed it: found and runnable, but not logged in.
 process.env.PATH = originalPath;
+
+// The agy sign-in commands users copy: each Windows shell must hand agy exactly
+// the settings JSON. A Node argv recorder stands in for agy.exe; it reads its
+// command line with the same Windows argv rules.
+const recorder = path.join(base, 'argv.cjs');
+await writeFile(recorder, 'process.stdout.write(JSON.stringify(process.argv.slice(2)));');
+const signInDir = path.join(base, 'sign in');
+await mkdir(signInDir);
+const signInLines = antigravitySignIn('win32').split('\n');
+const shellLine = (label) => signInLines.find((line) => line.trimStart().startsWith(`${label}:`)).replace(/^\s*[^:]+:\s*/, '');
+const expectedSignInArgs = ['--settings', '{"modelProvider":""}'];
+
+const cmdLine = shellLine('Command Prompt').replace(/^agy /, `"${process.execPath}" "${recorder}" `);
+assert.notEqual(cmdLine, shellLine('Command Prompt'), 'Command Prompt line starts with agy');
+// /s strips only the outer quotes, so the rest reaches cmd exactly as typed.
+const viaCmd = spawnSync('cmd.exe', ['/d', '/s', '/c', `"${cmdLine}"`], { cwd: signInDir, encoding: 'utf8', windowsVerbatimArguments: true });
+assert.deepEqual(JSON.parse(viaCmd.stdout), expectedSignInArgs, `Command Prompt: ${viaCmd.stderr}`);
+
+const psLine = shellLine('PowerShell').replace('agy --settings', `& '${process.execPath}' '${recorder}' --settings`);
+assert.notEqual(psLine, shellLine('PowerShell'), 'PowerShell line runs agy --settings');
+const encoded = (script) => Buffer.from(script, 'utf16le').toString('base64');
+for (const shell of ['powershell.exe', 'pwsh.exe']) {
+  const version = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded('$PSVersionTable.PSVersion.ToString()')], { encoding: 'utf8' });
+  assert.equal(version.error, undefined, `${shell} is available`);
+  const result = spawnSync(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded(psLine)], { cwd: signInDir, encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(result.stdout), expectedSignInArgs, `${shell} ${version.stdout.trim()}: ${result.stderr}`);
+  console.log(`ok - ${shell} ${version.stdout.trim()} passes the agy sign-in settings unchanged`);
+}
+console.log('ok - Command Prompt passes the agy sign-in settings unchanged');
+
+// The real package, when CI installed it: found and runnable, but not logged in.
 if (process.env.EXPECT_REAL_CODEX) {
   const resolved = resolveCodexCommand();
   assert.ok(resolved, 'real codex found on PATH');

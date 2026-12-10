@@ -16,13 +16,30 @@ npx ai-system-flow start         # analyzes the project and opens http://127.0.0
 
 To use Claude Code instead of Codex, set `"agent": "claude"` in `ai-system-flow.config.json`; for the Antigravity CLI, set `"agent": "antigravity"`.
 
-Sign in with the agent's own CLI before `start`. ai-system-flow does not sign in for you; `agent status` and `start` check the sign-in and print the command below when it is missing or uses the wrong account.
+Sign in with the agent's own CLI before `start`. ai-system-flow does not sign in for you; `agent status` and `start` check the sign-in and print the command below when it is missing or, for Codex and Claude Code, uses the wrong account. The Antigravity check cannot tell a personal Google account from a Google Cloud project sign-in.
 
 | Agent | Sign in with |
 |---|---|
 | Codex (default) | `codex login` with your ChatGPT account (`codex login --device-auth` on remote or headless machines) |
 | Claude Code | `claude auth login --claudeai` with your Claude subscription |
-| Antigravity CLI | macOS and Linux: `agy --settings '{"modelProvider":""}'`<br>Command Prompt: `agy --settings "{\"modelProvider\":\"\"}"`<br>PowerShell: `agy --% --settings "{\"modelProvider\":\"\"}"`<br>Sign in with your Google account, then type `/exit`. The settings ignore a saved Gemini API-key provider. |
+| Antigravity CLI | See below |
+
+For the Antigravity CLI, open a shell where none of `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_*`, and `AGY_LLM_GATEWAY_*` is set, go to an empty folder outside the project, and run the command for your shell. Sign in with a personal Google account, not a Google Cloud project (a Cloud project sign-in is not detected and would bill that project), then type `/exit`. The settings ignore a saved Gemini API-key provider. The empty folder keeps the project's own agy configuration, and in Command Prompt any `agy.exe` in the project, out of the sign-in.
+
+```sh
+# macOS and Linux
+agy --settings '{"modelProvider":""}'
+```
+
+```bat
+:: Command Prompt
+agy --settings "{\"modelProvider\":\"\"}"
+```
+
+```powershell
+# PowerShell (Windows PowerShell 5.1 and PowerShell 7)
+& { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '{\"modelProvider\":\"\"}' }
+```
 
 Or install the command once with `npm install -g ai-system-flow` and drop the `npx`. Installing it as a project dependency is not needed: it adds nothing to your `package.json`.
 
