@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { insideProjectMessage } from './resolve.js';
+import { insideProjectMessage, windowsSystemProgram } from './resolve.js';
 
 export class AgentError extends Error {
   constructor(message) {
@@ -36,7 +36,7 @@ export function quoteWindowsArg(arg) {
 // Windows only: killing a wrapper process would leave the native agent process
 // running, so the whole tree is ended.
 function stopTree(child) {
-  spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
+  spawn(windowsSystemProgram('taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
 /**
