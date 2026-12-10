@@ -38,13 +38,6 @@ function stopTree(child) {
   spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => {});
 }
 
-function spawnResolved(resolved, args, options) {
-  const fullArgs = [...resolved.prefixArgs, ...args];
-  return resolved.shell
-    ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
-    : spawn(resolved.command, fullArgs, options);
-}
-
 /**
  * Runs fn(workDir) with a new empty folder that is removed afterwards, so an
  * agent never starts in the analyzed project.
@@ -67,12 +60,15 @@ export async function inEmptyFolder(fn) {
  * the terminal itself, so they are not passed on; ai-system-flow only outlives
  * them, so that its caller can remove the working folder once the agent has
  * exited, and then reports the interruption. A SIGTERM reaches ai-system-flow
- * alone and is passed on.
+ * alone and is passed on. It never runs through a shell: the agent itself must
+ * be the attached process, so a resolution that needs one is refused with
+ * shellRefused.
  */
-export function runAttachedProcess({ resolved, args, env, notInstalled, cwd }) {
+export function runAttachedProcess({ resolved, args, env, notInstalled, shellRefused, cwd }) {
   if (!resolved) return Promise.reject(new AgentError(notInstalled));
+  if (resolved.shell !== false) return Promise.reject(new AgentError(shellRefused));
   return new Promise((resolve, reject) => {
-    const child = spawnResolved(resolved, args, { cwd, env, stdio: 'inherit', windowsHide: true });
+    const child = spawn(resolved.command, [...resolved.prefixArgs, ...args], { cwd, env, stdio: 'inherit', windowsHide: true });
     let interrupted = null;
     const onSignal = (signal) => {
       interrupted ??= signal;
@@ -106,13 +102,16 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
   const stopError = stopped?.();
   if (stopError) return Promise.reject(stopError);
   if (!resolved) return Promise.reject(new AgentError(notInstalled));
+  const fullArgs = [...resolved.prefixArgs, ...args];
   // A POSIX run gets its own process group so aborting it can stop its
   // descendants too.
   const grouped = process.platform !== 'win32';
   const options = { cwd, env, stdio: 'pipe', windowsHide: true, detached: grouped };
 
   return new Promise((resolve, reject) => {
-    const child = spawnResolved(resolved, args, options);
+    const child = resolved.shell
+      ? spawn([resolved.command, ...fullArgs].map(quoteWindowsArg).join(' '), { ...options, shell: true })
+      : spawn(resolved.command, fullArgs, options);
     let stdout = '';
     let stderr = '';
     let pending = '';
