@@ -216,8 +216,10 @@ test('names the sign-in command in the form each platform\'s shells accept, from
   assert.equal(antigravitySignIn('darwin'), [intro, `  agy --settings '{"modelProvider":""}'`, outro].join('\n'));
   assert.equal(antigravitySignIn('win32'), [
     intro,
-    '  Command Prompt: agy --settings "{\\"modelProvider\\":\\"\\"}"',
-    `  PowerShell:     & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '{\\"modelProvider\\":\\"\\"}' }`,
+    '  Command Prompt:',
+    '    agy --settings "{\\"modelProvider\\":\\"\\"}"',
+    '  PowerShell:',
+    `    & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '{\\"modelProvider\\":\\"\\"}' }`,
     outro,
   ].join('\n'));
   assert.equal(ANTIGRAVITY_SIGN_IN, antigravitySignIn(process.platform));

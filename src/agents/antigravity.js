@@ -60,8 +60,10 @@ export function antigravitySignIn(platform = process.platform) {
   const outro = 'Sign in with a personal Google account, not a Google Cloud project, then type /exit.';
   const commands = platform === 'win32'
     ? [
-      `  Command Prompt: agy --settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`,
-      `  PowerShell:     & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '${SIGN_IN_SETTINGS.replaceAll('"', '\\"')}' }`,
+      '  Command Prompt:',
+      `    agy --settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`,
+      '  PowerShell:',
+      `    & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '${SIGN_IN_SETTINGS.replaceAll('"', '\\"')}' }`,
     ]
     : [`  agy --settings '${SIGN_IN_SETTINGS}'`];
   return [intro, ...commands, outro].join('\n');
