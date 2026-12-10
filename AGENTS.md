@@ -33,6 +33,7 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/analyze.js` | The pipeline: batches → extraction → verified facts → synthesis → final analysis, with cache and metrics. |
 | `src/cache.js` | Content-keyed file cache in `.ai-system-flow/cache`. |
 | `src/agents/index.js` | Agent registry: sign-in, sign-in check, status, runner, and messages per supported agent id. |
+| `src/agents/resolve.js` | Shared `PATH` lookup that never picks an agent CLI inside the analyzed project or from a relative entry. |
 | `src/agents/process.js` | Shared agent process spawning: timeout, process-tree stop, attached sign-in, empty folders, Windows quoting. |
 | `src/agents/codex.js` | Everything Codex-specific: arguments, sign-in and its check, command resolution, event inspection. |
 | `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, sign-in and its check, command resolution, event inspection. |
@@ -55,6 +56,10 @@ Do not weaken these without an explicit decision recorded in the commit message.
   reads credentials. For Codex, ChatGPT login is required; for Claude Code, a Claude subscription
   login; for the Antigravity CLI, a Google account login. API-key and provider variables are
   stripped from the environment so runs never bill an API key.
+- **Agent executable**: each command resolves the agent CLI once with `resolveOnPath` in
+  `src/agents/resolve.js` and passes that result to the sign-in check, `agent login`, and every
+  analysis run. Candidates inside the analyzed project (by path or link target) and relative
+  `PATH` entries are never run, and the agent's own `PATH` is limited to the checked entries.
 - **Agent sandbox**: every agent runs in an empty temporary folder; the prompt is its only view of
   the project, sent on stdin.
   - Codex runs in a read-only sandbox with its tools disabled. Any tool-call event aborts the run

@@ -85,7 +85,8 @@ async function selectedAgent(cwd) {
 }
 
 async function agentStatus({ cwd, out }) {
-  const { ready, message } = await (await selectedAgent(cwd)).getLoginStatus();
+  const agent = await selectedAgent(cwd);
+  const { ready, message } = await agent.getLoginStatus({ command: agent.resolveCommand({ projectRoot: cwd }) });
   out(message);
   return ready ? 0 : 1;
 }
@@ -97,13 +98,15 @@ async function agentStatus({ cwd, out }) {
 async function agentLogin({ cwd, flags, out }) {
   const agent = await selectedAgent(cwd);
   if (flags.has('--device-auth') && !agent.supportsDeviceAuth) throw new UsageError(`"--device-auth" is not available for ${agent.label}.`);
-  const before = await agent.getLoginStatus();
+  // Found once: the sign-in and both checks use the same executable.
+  const command = agent.resolveCommand({ projectRoot: cwd });
+  const before = await agent.getLoginStatus({ command });
   if (before.ready) {
     out(before.message);
     return 0;
   }
-  await agent.login({ deviceAuth: flags.has('--device-auth') });
-  const { ready, message } = await agent.getLoginStatus();
+  await agent.login({ deviceAuth: flags.has('--device-auth'), command });
+  const { ready, message } = await agent.getLoginStatus({ command });
   out(message);
   return ready ? 0 : 1;
 }
@@ -161,8 +164,10 @@ async function start({ cwd, flags, out }) {
   } else {
     if (flags.has('--fresh') && flags.has('--reuse')) throw new UsageError('Use either --reuse or --fresh, not both.');
     const agent = AGENTS[config.agent];
-    await agent.requireLogin();
-    analysis = await analyzeAndSave({ cwd, config, out, fresh: flags.has('--fresh'), runAgent: agent.createRunner({ model: effectiveModel(config) }) });
+    // Found once: the sign-in check and every analysis run use the same executable.
+    const command = agent.resolveCommand({ projectRoot: cwd });
+    await agent.requireLogin({ command });
+    analysis = await analyzeAndSave({ cwd, config, out, fresh: flags.has('--fresh'), runAgent: agent.createRunner({ model: effectiveModel(config), command }) });
   }
 
   let server;

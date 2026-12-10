@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentError, inEmptyFolder, runAgentProcess, runAttachedProcess } from './process.js';
+import { isExecutableFile, resolveOnPath } from './resolve.js';
 
 const COMMAND = 'claude';
 const LABEL = 'Claude Code';
@@ -149,30 +150,31 @@ export function usageFromClaudeResult(result) {
 }
 
 /**
- * How to start Claude Code. On Windows, npm installs a claude.cmd shim whose
- * target is the native claude.exe inside the package, which is run directly;
- * the native installer puts claude.exe on PATH. Other .cmd wrappers are refused
+ * How to start Claude Code, found once on PATH outside projectRoot
+ * (resolveOnPath). On Windows, npm installs a claude.cmd shim whose target is
+ * the native claude.exe inside the package, which is run directly; the native
+ * installer puts claude.exe on PATH. Other .cmd wrappers are refused
  * (shell: null): cmd.exe cannot be trusted with the JSON arguments. Such a
  * wrapper is reported only when no runnable binary comes later on PATH.
  */
-export function resolveClaudeCommand({ platform = process.platform, env = process.env, exists = existsSync } = {}) {
-  if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
-  // Relative entries are skipped: they would resolve against whichever folder
-  // the command runs in, which is not the folder that was checked here.
-  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter((dir) => path.win32.isAbsolute(dir));
-  let refused = null;
-  for (const dir of dirs) {
-    const exe = path.win32.join(dir, 'claude.exe');
-    if (exists(exe)) return { command: exe, prefixArgs: [], shell: false };
-    const shim = path.win32.join(dir, 'claude.cmd');
-    if (exists(shim)) {
-      const entry = path.win32.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
-      if (exists(entry)) return { command: entry, prefixArgs: [], shell: false };
-      refused ??= { command: shim, prefixArgs: [], shell: null };
-    }
+export function resolveClaudeCommand({ platform = process.platform, env = process.env, exists, projectRoot, realpath } = {}) {
+  if (platform !== 'win32') {
+    const check = exists ?? isExecutableFile;
+    return resolveOnPath({ platform, env, projectRoot, realpath, candidate(dir, p) {
+      const file = p.join(dir, COMMAND);
+      return check(file) ? { resolved: { command: file, prefixArgs: [], shell: false }, files: [file] } : null;
+    } });
   }
-  return refused;
+  const check = exists ?? existsSync;
+  return resolveOnPath({ platform, env, projectRoot, realpath, candidate(dir, p) {
+    const exe = p.join(dir, 'claude.exe');
+    if (check(exe)) return { resolved: { command: exe, prefixArgs: [], shell: false }, files: [exe] };
+    const shim = p.join(dir, 'claude.cmd');
+    if (!check(shim)) return null;
+    const entry = p.join(dir, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
+    if (check(entry)) return { resolved: { command: entry, prefixArgs: [], shell: false }, files: [shim, entry] };
+    return { resolved: { command: shim, prefixArgs: [], shell: null }, files: [shim], final: false };
+  } });
 }
 
 /** method is 'subscription' for a Claude.ai login on Anthropic's own API, else 'other'. */
@@ -269,7 +271,7 @@ function describeFailure(lastError, stderr, subtype, model) {
 
 function runClaude(args, { command, attached = false, ...options } = {}) {
   const env = claudeEnv();
-  const resolved = command ?? resolveClaudeCommand({ env });
+  const resolved = command === undefined ? resolveClaudeCommand({ env }) : command;
   if (resolved && resolved.shell !== false) return Promise.reject(new AgentError(SHIM_ONLY));
   return (attached ? runAttachedProcess : runAgentProcess)({ resolved, args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
 }

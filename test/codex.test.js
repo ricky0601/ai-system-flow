@@ -3,13 +3,18 @@ import { test } from 'node:test';
 import { AgentError, codexEnv, codexExecArgs, createCodexRunner, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
 import { tempDir } from './helpers.js';
 
-test('runs codex directly outside Windows', () => {
-  assert.deepEqual(resolveCodexCommand({ platform: 'darwin', env: {}, exists: () => false }), { command: 'codex', prefixArgs: [], shell: false });
+// The PATH entries passed on to the agent are covered in resolve.test.js.
+const launch = (resolved) => resolved && { command: resolved.command, prefixArgs: resolved.prefixArgs, shell: resolved.shell };
+
+test('outside Windows, runs the first codex executable on PATH by its full path', () => {
+  const env = { PATH: '/a:/b' };
+  assert.deepEqual(launch(resolveCodexCommand({ platform: 'darwin', env, exists: (file) => file === '/b/codex' })), { command: '/b/codex', prefixArgs: [], shell: false });
+  assert.equal(resolveCodexCommand({ platform: 'darwin', env, exists: () => false }), null);
 });
 
 test('on Windows, runs the npm shim entry with Node, prefers codex.exe, and falls back to a shell', () => {
   const resolve = (files, Path = 'C:\\bin;"C:\\Users\\A B\\AppData\\Roaming\\npm"') =>
-    resolveCodexCommand({ platform: 'win32', env: { Path }, exists: (file) => files.includes(file), nodePath: 'C:\\node\\node.exe' });
+    launch(resolveCodexCommand({ platform: 'win32', env: { Path }, exists: (file) => files.includes(file), nodePath: 'C:\\node\\node.exe' }));
   const npmDir = 'C:\\Users\\A B\\AppData\\Roaming\\npm';
   const entry = `${npmDir}\\node_modules\\@openai\\codex\\bin\\codex.js`;
 

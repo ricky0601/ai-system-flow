@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { insideProjectMessage } from './resolve.js';
 
 export class AgentError extends Error {
   constructor(message) {
@@ -55,6 +56,17 @@ export async function inEmptyFolder(fn) {
 }
 
 /**
+ * Why an agent cannot be started: not installed, or found only inside the
+ * analyzed project (see resolveOnPath). resolved.env limits the agent's PATH to
+ * the entries that were checked.
+ */
+function refuse(resolved, { label, notInstalled }) {
+  if (!resolved) return new AgentError(notInstalled);
+  if (resolved.insideProject) return new AgentError(insideProjectMessage(label, resolved.insideProject));
+  return null;
+}
+
+/**
  * Runs an agent's own interactive sign-in attached to the terminal and resolves
  * with its exit code. Ctrl+C, Ctrl+\, and a closed terminal reach the agent from
  * the terminal itself, so they are not passed on; ai-system-flow only outlives
@@ -64,11 +76,12 @@ export async function inEmptyFolder(fn) {
  * be the attached process, so a resolution that needs one is refused with
  * shellRefused.
  */
-export function runAttachedProcess({ resolved, args, env, notInstalled, shellRefused, cwd }) {
-  if (!resolved) return Promise.reject(new AgentError(notInstalled));
+export function runAttachedProcess({ resolved, args, env, label, notInstalled, shellRefused, cwd }) {
+  const refusal = refuse(resolved, { label, notInstalled });
+  if (refusal) return Promise.reject(refusal);
   if (resolved.shell !== false) return Promise.reject(new AgentError(shellRefused));
   return new Promise((resolve, reject) => {
-    const child = spawn(resolved.command, [...resolved.prefixArgs, ...args], { cwd, env, stdio: 'inherit', windowsHide: true });
+    const child = spawn(resolved.command, [...resolved.prefixArgs, ...args], { cwd, env: { ...env, ...resolved.env }, stdio: 'inherit', windowsHide: true });
     let interrupted = null;
     const onSignal = (signal) => {
       interrupted ??= signal;
@@ -104,12 +117,13 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
   // Another run may have failed while this one was being prepared.
   const stopError = stopped?.();
   if (stopError) return Promise.reject(stopError);
-  if (!resolved) return Promise.reject(new AgentError(notInstalled));
+  const refusal = refuse(resolved, { label, notInstalled });
+  if (refusal) return Promise.reject(refusal);
   const fullArgs = [...resolved.prefixArgs, ...args];
   // A POSIX run gets its own process group so aborting it can stop its
   // descendants too.
   const grouped = process.platform !== 'win32';
-  const options = { cwd, env, stdio: 'pipe', windowsHide: true, detached: grouped };
+  const options = { cwd, env: { ...env, ...resolved.env }, stdio: 'pipe', windowsHide: true, detached: grouped };
 
   return new Promise((resolve, reject) => {
     const child = resolved.shell

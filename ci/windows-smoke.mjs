@@ -5,13 +5,14 @@
 // executables are run, the attached sign-in, and stopping.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, writeFile, cp } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, symlink, writeFile, cp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { antigravityArgs, createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, resolveAntigravityCommand } from '../src/agents/antigravity.js';
 import { claudeArgs, createClaudeRunner, getClaudeLoginStatus, loginClaude, resolveClaudeCommand } from '../src/agents/claude.js';
 import { codexExecArgs, createCodexRunner, getCodexLoginStatus, loginCodex, resolveCodexCommand } from '../src/agents/codex.js';
+import { main } from '../src/cli.js';
 
 assert.equal(process.platform, 'win32', 'this smoke test is for Windows');
 const fake = fileURLToPath(new URL('./fake-codex.mjs', import.meta.url));
@@ -115,7 +116,7 @@ assert.equal(resolveAntigravityCommand(), null, 'agy: wrappers and directories a
 const agyExe = path.join(agyDir, 'agy.exe');
 await cp(process.execPath, agyExe);
 const resolvedAgy = resolveAntigravityCommand();
-assert.deepEqual(resolvedAgy, { command: agyExe, prefixArgs: [], shell: false });
+assert.deepEqual({ ...resolvedAgy, env: undefined }, { command: agyExe, prefixArgs: [], shell: false, env: undefined });
 const agyCommand = { ...resolvedAgy, prefixArgs: [fakeAgy] };
 process.env.PATH = originalPath;
 assert.deepEqual(await getAntigravityLoginStatus({ command: agyCommand }), { loggedIn: true, method: 'google' }, 'agy: login status');
@@ -145,6 +146,30 @@ delete process.env.FAKE_AGY_SIGN_IN_FILE;
 delete process.env.GEMINI_API_KEY;
 assert.ok(existsSync(agySignIn), 'agy: sign-in ran');
 console.log('ok - attached sign-in for codex, claude, and agy');
+
+// Agent CLIs inside the analyzed project are never run (#16), as npx puts its
+// node_modules\.bin first on PATH; a junction from outside into it does not help.
+const project = path.join(base, 'Project Dir');
+const projectBin = path.join(project, 'node_modules', '.bin');
+const plantedMarker = path.join(base, 'planted-started');
+await mkdir(projectBin, { recursive: true });
+await writeFile(path.join(projectBin, 'codex.cmd'), `@echo off\r\necho started> "${plantedMarker}"\r\necho Logged in using ChatGPT\r\n`);
+await cp(process.execPath, path.join(projectBin, 'agy.exe'));
+const outsideShim = await shimDir('outside npm', { withEntry: true });
+const lines = [];
+process.env.PATH = [projectBin, '.', outsideShim].join(path.delimiter);
+assert.equal(await main(['agent', 'status'], { cwd: project, out: (line) => lines.push(line), err: (line) => lines.push(line) }), 0, lines.join('\n'));
+assert.deepEqual(lines, ['Codex: logged in with ChatGPT.']);
+lines.length = 0;
+process.env.PATH = [projectBin, '.'].join(path.delimiter);
+assert.equal(await main(['agent', 'login'], { cwd: project, out: (line) => lines.push(line), err: (line) => lines.push(line) }), 1);
+assert.deepEqual(lines, [`Error: Refusing to run Codex from inside the analyzed project: ${path.join('node_modules', '.bin', 'codex.cmd')}. Install Codex outside the project and make sure it is on PATH.`]);
+assert.ok(!existsSync(plantedMarker), 'the codex.cmd in the project never ran');
+const junction = path.join(base, 'tools junction');
+await symlink(projectBin, junction, 'junction');
+assert.deepEqual(resolveAntigravityCommand({ env: { Path: junction }, projectRoot: project }), { insideProject: path.join('node_modules', '.bin', 'agy.exe') });
+process.env.PATH = originalPath;
+console.log('ok - agents inside the project are not run');
 
 // The real package, when CI installed it: found and runnable, but not logged in.
 if (process.env.EXPECT_REAL_CODEX) {

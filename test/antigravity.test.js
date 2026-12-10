@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -127,31 +128,41 @@ test('reads token usage from the result, adding the cached input agy leaves out 
 });
 
 test('on Windows, runs only an agy.exe file from a fully qualified PATH folder', () => {
-  const win = (Path, files) => resolveAntigravityCommand({
-    platform: 'win32', env: { Path }, stat: (file) => files.get(file),
-  });
-  const regular = { isFile: () => true };
-  const directory = { isFile: () => false };
-  assert.deepEqual(resolveAntigravityCommand({ platform: 'darwin' }), { command: 'agy', prefixArgs: [], shell: false });
+  // The PATH entries passed on to the agent are covered in resolve.test.js.
+  const launch = (resolved) => resolved && { command: resolved.command, prefixArgs: resolved.prefixArgs, shell: resolved.shell };
+  const win = (Path, files) => launch(resolveAntigravityCommand({ platform: 'win32', env: { Path }, exists: (file) => files.includes(file) }));
+  assert.deepEqual(launch(resolveAntigravityCommand({ platform: 'darwin', env: { PATH: '/a:/b' }, exists: (file) => file === '/b/agy' })), { command: '/b/agy', prefixArgs: [], shell: false });
   const exe = 'C:\\Program Files\\agy\\agy.exe';
-  const files = new Map([['C:\\a\\agy.exe', directory], [exe, regular]]);
-  assert.deepEqual(win('C:\\a;"C:\\Program Files\\agy"', files), { command: exe, prefixArgs: [], shell: false });
-  assert.equal(win('C:\\a', new Map([['C:\\a\\agy.cmd', regular]])), null, 'wrappers are never run');
-  assert.equal(win('bin;.\\tools;D:bin;\\tools;/tools', new Map([['\\tools\\agy.exe', regular]])), null, 'relative and drive-rooted entries are skipped');
+  assert.deepEqual(win('C:\\a;"C:\\Program Files\\agy"', [exe]), { command: exe, prefixArgs: [], shell: false });
+  assert.equal(win('C:\\a', ['C:\\a\\agy.cmd']), null, 'wrappers are never run');
+  assert.equal(win('bin;.\\tools;D:bin;\\tools;/tools', ['\\tools\\agy.exe']), null, 'relative and drive-rooted entries are skipped');
   const unc = '\\\\server\\share\\agy.exe';
-  assert.equal(win('\\\\server\\share', new Map([[unc, regular]])).command, unc, 'UNC folders are fully qualified');
+  assert.equal(win('\\\\server\\share', [unc]).command, unc, 'UNC folders are fully qualified');
   const probed = [];
   const resolved = resolveAntigravityCommand({
     platform: 'win32',
-    env: { Path: 'bin;.\\tools;D:bin;\\tools;C:\\locked;C:\\agy' },
-    stat: (file) => {
+    env: { Path: 'bin;.\\tools;D:bin;\\tools;C:\\other;C:\\agy' },
+    exists: (file) => {
       probed.push(file);
-      if (file === 'C:\\locked\\agy.exe') throw Object.assign(new Error('denied'), { code: 'EACCES' });
-      return file === 'C:\\agy\\agy.exe' ? regular : undefined;
+      return file === 'C:\\agy\\agy.exe';
     },
   });
-  assert.equal(resolved.command, 'C:\\agy\\agy.exe', 'an inaccessible entry does not mask a later executable');
-  assert.deepEqual(probed, ['C:\\locked\\agy.exe', 'C:\\agy\\agy.exe'], 'relative and drive-rooted entries are never probed');
+  assert.equal(resolved.command, 'C:\\agy\\agy.exe');
+  assert.deepEqual(probed, ['C:\\other\\agy.exe', 'C:\\agy\\agy.exe'], 'relative and drive-rooted entries are never probed');
+});
+
+test('an inaccessible PATH folder does not mask a later agy', { skip: process.platform === 'win32' && 'needs POSIX file modes' }, async () => {
+  const locked = await tempDir();
+  const open = await tempDir();
+  await mkdir(path.join(locked, 'inner'));
+  await writeFile(path.join(open, 'agy'), '#!/bin/sh\n', { mode: 0o755 });
+  await chmod(locked, 0o000);
+  try {
+    const resolved = resolveAntigravityCommand({ env: { PATH: `${path.join(locked, 'inner')}:${open}` } });
+    assert.equal(resolved.command, path.join(open, 'agy'));
+  } finally {
+    await chmod(locked, 0o755);
+  }
 });
 
 test('checks Google sign-in with the dedicated JSON quota command in an empty folder', async () => {
