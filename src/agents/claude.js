@@ -28,7 +28,9 @@ const OTHER_EVENTS = new Set(['system', 'rate_limit_event', 'result']);
 // session, so any other subtype stops the run.
 const SYSTEM_SUBTYPES = new Set(['init', 'status', 'api_retry', 'compact_boundary', 'informational', 'notification', 'thinking_tokens', 'turn_duration']);
 const succeeded = (result) => result?.subtype === 'success' && result.is_error === false;
-const NOT_INSTALLED = 'Claude Code was not found. Install it from https://code.claude.com and run "ai-system-flow agent login".';
+// Sign-in is left to Claude Code itself; every message that needs it names the command.
+export const CLAUDE_SIGN_IN = 'Sign in with your Claude account with "claude auth login --claudeai".';
+const NOT_INSTALLED = `Claude Code was not found. Install it from https://code.claude.com. ${CLAUDE_SIGN_IN}`;
 const SHIM_ONLY = 'Claude Code was found only as a claude.cmd wrapper, which cannot be started safely with JSON arguments. Install Claude Code with the native installer from https://code.claude.com or with npm.';
 
 /**
@@ -190,15 +192,10 @@ export async function getClaudeLoginStatus({ command } = {}) {
 
 export async function requireClaudeSubscription({ command } = {}) {
   const status = await getClaudeLoginStatus({ command });
-  if (!status.loggedIn) throw new AgentError(`${LABEL} is not logged in. Run "ai-system-flow agent login" first.`);
+  if (!status.loggedIn) throw new AgentError(`${LABEL} is not logged in. ${CLAUDE_SIGN_IN}`);
   if (status.method !== 'subscription') {
-    throw new AgentError(`${LABEL} is logged in with an API key or another method. ai-system-flow uses your Claude subscription; run "ai-system-flow agent login" to sign in with your Claude account.`);
+    throw new AgentError(`${LABEL} is logged in with an API key or another method. ai-system-flow uses your Claude subscription. ${CLAUDE_SIGN_IN}`);
   }
-}
-
-export async function loginClaude() {
-  const { code } = await runClaude(['auth', 'login', '--claudeai'], { inherit: true });
-  if (code !== 0) throw new AgentError(`${LABEL} login did not complete.`);
 }
 
 /** command overrides the resolved CLI, for tests. */
@@ -257,7 +254,7 @@ function describeFailure(lastError, stderr, subtype, model) {
     return `The model "${model}" needs usage credits on your Claude plan. Set "model" in ai-system-flow.config.json to a model your plan includes, such as "sonnet".`;
   }
   if (/usage limit|rate limit|limit reached|\b429\b/i.test(detail)) return `${LABEL} usage limit reached. Try again later or check your Claude plan.`;
-  if (/\b401\b|unauthorized|not logged in|authentication_failed|\/login/i.test(detail)) return `${LABEL} authentication failed. Run "ai-system-flow agent login".`;
+  if (/\b401\b|unauthorized|not logged in|authentication_failed|\/login/i.test(detail)) return `${LABEL} authentication failed. ${CLAUDE_SIGN_IN}`;
   if (subtype === 'error_max_structured_output_retries') return `${LABEL} could not produce a response that matches the expected format.`;
   const message = String(lastError ?? stderr.trim().split('\n').slice(-3).join(' ')).slice(0, 500);
   return `${LABEL} exited with an error${message ? `: ${message}` : '.'}`;

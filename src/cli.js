@@ -13,12 +13,10 @@ export const HELP = `Usage: ai-system-flow <command> [options]
 
 Commands:
   init           Create ${CONFIG_FILE} in the current folder
-  agent login    Sign in to the agent set in ${CONFIG_FILE} (Codex if there is none)
-  agent status   Show the agent's login status
+  agent status   Show the login status of the agent set in ${CONFIG_FILE} (Codex if there is none)
   start          Analyze the project with your agent and open the web view
 
 Options:
-  agent login --device-auth   Use device code login (Codex only; remote or headless machines)
   start --reuse               Show the last saved analysis without re-analyzing
   start --fresh               Re-analyze every file instead of reusing cached results
   start --no-open             Do not open the browser automatically
@@ -29,7 +27,6 @@ class UsageError extends Error {}
 
 const COMMANDS = {
   init: { flags: [], run: init },
-  'agent login': { flags: ['--device-auth'], run: agentLogin },
   'agent status': { flags: [], run: agentStatus },
   start: { flags: ['--reuse', '--fresh', '--no-open'], run: start },
 };
@@ -68,7 +65,7 @@ async function init({ cwd, out }) {
   out(`Created ${CONFIG_FILE}.`);
   out('Next steps:');
   out('  1. Edit "include" and "exclude" to choose which folders are read.');
-  out('  2. Set "agent" to "codex", "claude", or "antigravity", then run "ai-system-flow agent login".');
+  out('  2. Set "agent" to "codex", "claude", or "antigravity", and sign in with that agent\'s CLI. "ai-system-flow agent status" checks the sign-in.');
   out('  3. Run "ai-system-flow start".');
   out(`Tip: add ${OUTPUT_DIR}/ to .gitignore.`);
   return 0;
@@ -82,15 +79,6 @@ function effectiveModel(config) {
 /** The agent from the project config, or the default when there is no config yet. */
 async function selectedAgent(cwd) {
   return AGENTS[await loadAgentSetting(cwd)];
-}
-
-async function agentLogin({ cwd, flags, out }) {
-  const agent = await selectedAgent(cwd);
-  if (flags.has('--device-auth') && !agent.supportsDeviceAuth) throw new UsageError(`"--device-auth" is not available for ${agent.label}.`);
-  await agent.login({ deviceAuth: flags.has('--device-auth') });
-  await agent.requireLogin();
-  out(agent.loginSuccessMessage);
-  return 0;
 }
 
 async function agentStatus({ cwd, out }) {

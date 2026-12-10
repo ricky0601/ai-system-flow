@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { AGENTS, DEFAULT_AGENT, SUPPORTED_AGENTS as REGISTERED_AGENTS } from '../src/agents/index.js';
-import { createCodexRunner, loginCodex, requireChatGptLogin } from '../src/agents/codex.js';
+import { createCodexRunner, requireChatGptLogin } from '../src/agents/codex.js';
 import { CONFIG_FILE, ConfigError, SUPPORTED_AGENTS, defaultConfig, loadAgentSetting, loadConfig, validateConfig, writeDefaultConfig } from '../src/config.js';
 import { tempDir } from './helpers.js';
 
@@ -16,7 +16,6 @@ test('config accepts the agents in the registry, with Codex as the default', () 
   assert.equal(validateConfig({ agent: 'antigravity' }).agent, 'antigravity');
   assert.equal(defaultConfig().model, null);
   assert.deepEqual(Object.keys(AGENTS), SUPPORTED_AGENTS);
-  assert.equal(AGENTS.codex.login, loginCodex);
   assert.equal(AGENTS.codex.requireLogin, requireChatGptLogin);
   assert.equal(AGENTS.codex.createRunner, createCodexRunner);
 });
@@ -75,7 +74,7 @@ test('accepts a model name for Claude Code only, never one that reads as a flag'
   assert.throws(() => validateConfig({ agent: { toString: 0 }, model: 'opus' }), /"agent" must be one of/);
 });
 
-test('agent login and status read only the agent from the config', async () => {
+test('agent status reads only the agent from the config', async () => {
   const root = await tempDir();
   const file = path.join(root, CONFIG_FILE);
   assert.equal(await loadAgentSetting(root), DEFAULT_AGENT, 'no config');

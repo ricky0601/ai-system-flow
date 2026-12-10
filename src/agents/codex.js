@@ -11,7 +11,9 @@ const COMMAND = 'codex';
 const STRIPPED_ENV = ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'];
 // Anything else (shell commands, file edits, web search, MCP calls) aborts the run.
 const ALLOWED_ITEM_TYPES = new Set(['agent_message', 'reasoning', 'todo_list']);
-const NOT_INSTALLED = 'Codex CLI was not found. Install it with "npm install -g @openai/codex" and run "ai-system-flow agent login".';
+// Sign-in is left to Codex itself; every message that needs it names the command.
+export const CODEX_SIGN_IN = 'Sign in with "codex login" ("codex login --device-auth" on a remote or headless machine).';
+const NOT_INSTALLED = `Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`;
 
 export function codexExecArgs({ workDir, schemaFile, outputFile }) {
   return [
@@ -94,15 +96,10 @@ export async function getCodexLoginStatus() {
 
 export async function requireChatGptLogin() {
   const status = await getCodexLoginStatus();
-  if (!status.loggedIn) throw new AgentError('Codex is not logged in. Run "ai-system-flow agent login" first.');
+  if (!status.loggedIn) throw new AgentError(`Codex is not logged in. ${CODEX_SIGN_IN}`);
   if (status.method !== 'chatgpt') {
-    throw new AgentError('Codex is logged in with an API key or another method. ai-system-flow uses your ChatGPT login; run "ai-system-flow agent login" to sign in with ChatGPT.');
+    throw new AgentError(`Codex is logged in with an API key or another method. ai-system-flow uses your ChatGPT login. ${CODEX_SIGN_IN}`);
   }
-}
-
-export async function loginCodex({ deviceAuth = false } = {}) {
-  const { code } = await runCodex(deviceAuth ? ['login', '--device-auth'] : ['login'], { inherit: true });
-  if (code !== 0) throw new AgentError('Codex login did not complete.');
 }
 
 export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
@@ -162,7 +159,7 @@ export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
 function describeFailure(lastError, stderr) {
   const detail = `${lastError ?? ''}\n${stderr}`;
   if (/usage limit|rate limit|\b429\b/i.test(detail)) return 'Codex usage limit reached. Try again later or check your ChatGPT plan.';
-  if (/\b401\b|unauthorized|not logged in/i.test(detail)) return 'Codex authentication failed. Run "ai-system-flow agent login".';
+  if (/\b401\b|unauthorized|not logged in/i.test(detail)) return `Codex authentication failed. ${CODEX_SIGN_IN}`;
   const message = (lastError ?? stderr.trim().split('\n').slice(-3).join(' ')).slice(0, 500);
   return `Codex exited with an error${message ? `: ${message}` : '.'}`;
 }
