@@ -24,7 +24,7 @@ If it is not signed in, you can run `npx ai-system-flow agent login` (optional):
 |---|---|---|
 | Codex (default) | `codex login` (`codex login --device-auth` with `agent login --device-auth`, for remote or headless machines) | your ChatGPT account |
 | Claude Code | `claude auth login --claudeai` | your Claude subscription |
-| Antigravity CLI | `agy acp --login`: open the printed link and paste the code back | a personal Google account, not a Google Cloud project (a Cloud project sign-in is not detected and would bill that project) |
+| Antigravity CLI | `agy acp --login`: open the printed link and paste the code back | a personal Google account, not a Google Cloud project (the check confirms quota access, not the account type, so a Cloud project sign-in is not detected and may bill that project) |
 
 You can also run these commands yourself. Run them from a folder outside the project, so the project's own agent configuration is not loaded, and for agy in a shell where none of `GEMINI_API_KEY`, `AGY_ADC_AUTH`, `GOOGLE_*`, and `AGY_LLM_GATEWAY_*` is set.
 
@@ -85,7 +85,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
   - Hooks, MCP servers, and rules (`GEMINI.md`, `AGENTS.md`) that you set up in your own `~/.gemini` still load and run as in any `agy` session. Hooks receive the conversation, which includes the file contents.
   - ai-system-flow does not know which model agy uses. After changing the model in agy, run `start --fresh` so cached answers from the previous model are not reused.
   - Each run is saved as a conversation in `~/.gemini/antigravity-cli`.
-  - Sign in with a personal Google account: a Google Cloud project sign-in (pay as you go) is not detected and would bill that project. Sign-in is checked with the dedicated `agy usage --json` command, not a model prompt. The check ignores a saved Gemini API-key provider and disables paid AI credits. If the check cannot complete, analysis stops without treating the failure as a sign-out.
+  - Sign in with a personal Google account: a Google Cloud project sign-in (pay as you go) is not detected and may bill that project; this was not tested with a Cloud project. Sign-in is checked with the dedicated `agy usage --json` command, not a model prompt. The check ignores a saved Gemini API-key provider and disables paid AI credits. If the check cannot complete, analysis stops without treating the failure as a sign-out.
 
 ## How analysis works
 
