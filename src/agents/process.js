@@ -10,12 +10,13 @@ export class AgentError extends Error {
 export class AgentInterruptedError extends AgentError {
   constructor(signal) {
     super(`Agent run interrupted (${signal}).`);
-    this.exitCode = { SIGINT: 130, SIGHUP: 129 }[signal] ?? 143;
+    this.exitCode = { SIGINT: 130, SIGHUP: 129, SIGQUIT: 131 }[signal] ?? 143;
   }
 }
 
 // Signals that stop a run. SIGHUP comes from a closed terminal or SSH session.
-const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+// SIGQUIT (Ctrl+\) no longer reaches a separate POSIX process group either.
+const STOP_SIGNALS = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGHUP'] : ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT'];
 // How long a stopped run waits for the agent to exit before reporting anyway.
 const STOP_WAIT_MS = 5000;
 
