@@ -38,3 +38,27 @@ jobs:
       - run: node ci/windows-smoke.mjs
         env:
           EXPECT_REAL_CODEX: '1'
+
+  # The publish job's toolchain, which otherwise first runs on a release tag
+  # (publish.yaml): the same pinned actions and Node, read-only, without
+  # id-token and without publishing. test/workflows.test.js keeps the two in
+  # step.
+  release-toolchain:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24.24.0'
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+      - name: Check that the bundled npm supports trusted publishing (11.5.1 or later)
+        run: |
+          npm --version
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"
+      - run: npm test
+      - run: npm pack --dry-run
