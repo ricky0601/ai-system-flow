@@ -22,13 +22,15 @@ function key(line, where) {
   return [match[1], match[2] ?? ''];
 }
 
-/** The workflow-level permissions, as trimmed lines. */
-function workflowPermissions(lines) {
-  const start = lines.indexOf('permissions:');
-  assert.notEqual(start, -1, 'workflow permissions');
+/** The trimmed lines of a top-level workflow block such as "on:" or "permissions:". */
+function topBlock(lines, header) {
+  const start = lines.indexOf(header);
+  assert.notEqual(start, -1, `workflow ${header}`);
   const end = lines.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) === 0);
   return lines.slice(start + 1, end).filter((line) => line.trim() && !isComment(line)).map((line) => line.trim());
 }
+
+const topKeys = (lines) => lines.filter((line) => line.trim() && !isComment(line) && indentOf(line) === 0).map((line) => key(line, 'workflow')[0]);
 
 /**
  * One job as { keys, steps }. Job keys hold their value or, for a nested
@@ -97,11 +99,28 @@ function parseJob(lines, name) {
 const SKIPS = ['if', 'continue-on-error', 'shell'];
 const skippable = (object) => SKIPS.filter((k) => k in object);
 const actions = (job) => job.steps.filter((step) => 'uses' in step).map(({ uses, with: inputs = {} }) => ({ uses, with: inputs }));
+const stepIndex = (job, test) => job.steps.findIndex(test);
+
+test('every action is pinned to a full commit SHA with its version, and no workflow changes the default shell', () => {
+  for (const name of ['publish.yaml', 'test.yml']) {
+    const lines = readWorkflow(name);
+    for (const line of lines.filter((l) => /^\s*(- )?uses: /.test(l))) {
+      assert.match(line.trim(), /uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/, `${name}: ${line.trim()}`);
+    }
+    // A step without "shell" must run as GitHub's default bash -e, as the version check test assumes.
+    assert.equal(topKeys(lines).includes('defaults'), false, `${name} sets no run defaults`);
+  }
+});
 
 test('publish runs only after the release checks pass', () => {
   // release-draft holds the version checks; publish must wait for it and stop when it fails.
   const publish = parseJob(readWorkflow('publish.yaml'), 'publish');
   assert.equal(publish.keys.needs, 'release-draft');
+  // The tests run unmasked on the pinned Node, before publishing.
+  const setup = stepIndex(publish, (step) => step.uses?.startsWith('actions/setup-node@'));
+  const tests = stepIndex(publish, (step) => step.run === 'npm test');
+  const publishing = stepIndex(publish, (step) => /\bnpm publish\b/.test(step.run ?? ''));
+  assert.ok(setup >= 0 && tests > setup && publishing > tests, 'setup-node, then exactly "npm test", then npm publish');
   assert.deepEqual(skippable(publish.keys), [], 'publish has no condition');
   for (const step of publish.steps) assert.deepEqual(skippable(step), [], 'no publish step has a condition, may fail, or changes shell');
 });
@@ -111,20 +130,25 @@ test('the release-toolchain check sets up the same actions and exact Node as the
   const check = parseJob(readWorkflow('test.yml'), 'release-toolchain');
   const setup = actions(publish).find((step) => step.uses.startsWith('actions/setup-node@'));
   assert.match(setup?.with['node-version'] ?? '', /^'\d+\.\d+\.\d+'$/, 'the publish job pins an exact x.y.z Node');
-  // Every action step, in order, with all of its inputs.
+  // Every action step, in order, with all of its inputs, on the same runner.
   assert.deepEqual(actions(check), actions(publish));
+  assert.equal(check.keys['runs-on'], publish.keys['runs-on'], 'release-toolchain runs on the publish job\'s runner');
+  // It must run before merge, not only on main.
+  assert.ok(topBlock(readWorkflow('test.yml'), 'on:').includes('pull_request:'), 'test.yml runs on pull requests');
 });
 
 test('the release-toolchain check runs exactly its checks after setup, read-only, and cannot be skipped', () => {
   const check = parseJob(readWorkflow('test.yml'), 'release-toolchain');
   assert.deepEqual(check.keys.permissions, ['contents: read']);
-  assert.deepEqual(workflowPermissions(readWorkflow('test.yml')), ['contents: read']);
+  assert.deepEqual(topBlock(readWorkflow('test.yml'), 'permissions:'), ['contents: read']);
   assert.deepEqual(skippable(check.keys), [], 'the job has no condition');
   for (const step of check.steps) assert.deepEqual(skippable(step), [], 'no step has a condition, may fail, or changes shell');
   // The two action steps first, then exactly these commands.
   assert.deepEqual(check.steps.slice(0, 2).map((step) => 'uses' in step), [true, true]);
-  assert.deepEqual(check.steps.slice(2).map(({ name, ...rest }) => rest), [
-    { run: 'npm --version\nnode -e \'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)\' "$(npm --version)"\n' },
+  // Names and timeouts may change; the commands may not.
+  const commands = check.steps.slice(2).map(({ name, 'timeout-minutes': timeout, ...rest }) => ({ ...rest, run: rest.run?.replace(/\n$/, '') }));
+  assert.deepEqual(commands, [
+    { run: 'npm --version\nnode -e \'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)\' "$(npm --version)"' },
     { run: 'npm test' },
     { run: 'npm pack --dry-run' },
   ]);
@@ -141,20 +165,34 @@ function versionCheckScript() {
   return named[0].run;
 }
 
+test('the release version check always runs and only runs its script', () => {
+  versionCheckScript();
+});
+
 // The version check only runs on a release tag; here it runs with stand-ins
-// for gh and curl, under bash -e as GitHub runs a default-shell step.
-const posixWithJq = process.platform === 'win32' || spawnSync('jq', ['--version']).error
-  ? { skip: 'needs bash and jq' }
-  : {};
+// for gh and curl, under bash -e as GitHub runs a default-shell step. CI must
+// have jq; only a local run without it skips.
+const posixWithJq = process.platform === 'win32'
+  ? { skip: 'needs bash' }
+  : !process.env.CI && spawnSync('jq', ['--version']).error ? { skip: 'needs jq' } : {};
 
 test('the release version check stops unless npm\'s latest version is read and not higher', posixWithJq, async () => {
   const dir = await tempDir();
   writeFileSync(path.join(dir, 'step.sh'), versionCheckScript());
-  writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_PACKAGE_B64"\n');
-  writeFileSync(path.join(dir, 'curl'), '#!/bin/sh\nprintf "%s" "$FAKE_RESPONSE"\n[ -z "$FAKE_CURL_FAIL" ] || exit 22\n');
+  writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\nprintf "%s\\n" "$FAKE_PACKAGE_B64"\n[ -z "$FAKE_GH_FAIL" ] || exit 1\n');
+  // Like curl: on an HTTP error, --fail (-f) prints nothing and exits 22; without it the error body is printed.
+  writeFileSync(path.join(dir, 'curl'), [
+    '#!/bin/sh',
+    'fail=',
+    'for arg; do case "$arg" in --fail|--fail-with-body) fail=1 ;; --*) ;; -*f*) fail=1 ;; esac; done',
+    'if [ -n "$FAKE_HTTP_ERROR" ] && [ -n "$fail" ]; then exit 22; fi',
+    'printf "%s" "$FAKE_RESPONSE"',
+    '[ -z "$FAKE_CURL_FAIL" ] || exit 22',
+    '',
+  ].join('\n'));
   for (const name of ['gh', 'curl']) chmodSync(path.join(dir, name), 0o755);
 
-  const check = ({ tag = 'v0.4.0', version = '0.4.0', latest, response, fail = false }) => spawnSync('bash', ['-e', path.join(dir, 'step.sh')], {
+  const check = ({ tag = 'v0.4.0', version = '0.4.0', latest, response, fail = false, httpError = false, ghFail = false }) => spawnSync('bash', ['-e', path.join(dir, 'step.sh')], {
     encoding: 'utf8',
     env: {
       ...process.env,
@@ -164,6 +202,8 @@ test('the release version check stops unless npm\'s latest version is read and n
       FAKE_PACKAGE_B64: Buffer.from(JSON.stringify({ version })).toString('base64'),
       FAKE_RESPONSE: response ?? (latest === undefined ? '' : JSON.stringify({ version: latest })),
       FAKE_CURL_FAIL: fail ? '1' : '',
+      FAKE_HTTP_ERROR: httpError ? '1' : '',
+      FAKE_GH_FAIL: ghFail ? '1' : '',
     },
   }).status;
 
@@ -176,7 +216,10 @@ test('the release version check stops unless npm\'s latest version is read and n
   assert.equal(check({ latest: null }), 1, 'no version');
   assert.equal(check({ latest: '0.3.0\n' }), 1, 'version with a newline');
   assert.equal(check({ latest: '0.3.0-beta.1' }), 1, 'prerelease latest');
-  assert.equal(check({ response: '{"version":null}{"version":"0.3.0"}' }), 1, 'more than one JSON value');
+  assert.equal(check({ response: '{"version":"0.3.0"}{"version":"0.4.0"}' }), 1, 'more than one JSON value, each usable');
+  // An error page that still holds a version: only curl -f refuses it.
+  assert.equal(check({ latest: '0.3.0', httpError: true }), 1, 'HTTP error from the registry');
+  assert.equal(check({ latest: '0.3.0', ghFail: true }), 1, 'gh fails after printing package.json');
   assert.equal(check({ tag: 'v0.4.1', latest: '0.3.0' }), 1, 'tag does not match package.json');
   assert.equal(check({ tag: 'v0.4.0-rc.1', version: '0.4.0-rc.1', latest: '0.3.0' }), 1, 'prerelease');
 });

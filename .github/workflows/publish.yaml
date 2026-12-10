@@ -34,8 +34,8 @@ jobs:
     steps:
       - name: Check the version
         run: |
-          # Without pipefail, a failed lookup piped into jq would leave an empty
-          # version that passes the comparisons below.
+          # pipefail: a lookup (gh or curl) that fails after printing usable output
+          # must still stop the step; jq alone would accept that output.
           set -o pipefail
           version=$(gh api "repos/$GH_REPO/contents/package.json?ref=$GITHUB_REF_NAME" --jq .content | base64 -d | jq -r .version)
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
