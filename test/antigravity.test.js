@@ -261,10 +261,12 @@ test('a sign-in that keeps running after a signal is forced after the stop wait'
 
 test('a second signal forces a sign-in that keeps running', signalsCatchable, async () => {
   const { login, folder } = await hungLogin({ FAKE_AGY_STUBBORN: '1' });
+  const started = Date.now();
   process.kill(process.pid, 'SIGINT');
   await delay(300);
   process.kill(process.pid, 'SIGINT');
   await assert.rejects(login, (error) => error instanceof AgentInterruptedError && error.exitCode === 130);
+  assert.ok(Date.now() - started < 3000, 'forced by the second signal, not by the stop wait');
   assert.equal(existsSync(folder), false, 'the sign-in folder was removed');
 });
 
