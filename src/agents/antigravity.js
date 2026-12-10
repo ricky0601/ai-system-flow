@@ -41,19 +41,30 @@ const EVENTS = new Set(['init', 'step_update', 'result']);
 // Steps of a run that only answers. Tools, subagents, and anything else stop it:
 // the prompt asks for no tools, so a tool step means the run went off course.
 const STEP_TYPES = new Set(['user_input', 'agent_response', 'checkpoint', 'finish']);
-// Sign-in also ignores a saved API-key provider, which would otherwise stop agy
-// at startup once GEMINI_API_KEY is removed.
+// Sign-in ignores a saved Gemini API-key provider.
 const SIGN_IN_SETTINGS = JSON.stringify({ modelProvider: '' });
 
 /**
  * How to sign in with agy itself, in the form the platform's shells accept.
- * Windows gets both shells: PowerShell's --% passes the rest as Command Prompt does.
+ * The user runs it, so the empty folder and the environment that every launch
+ * by ai-system-flow gets are spelled out: a project folder could load its own
+ * agy configuration or, in Command Prompt, its own agy.exe, and inherited
+ * variables could start agy with Cloud credentials.
+ * PowerShell 7.3+ no longer passes --% text verbatim (PowerShell#18664), so
+ * Legacy argument passing is set for that one command; 5.1 ignores the
+ * variable and passes arguments that way anyway.
  */
 export function antigravitySignIn(platform = process.platform) {
-  const then = 'sign in with your Google account, then type /exit';
-  if (platform !== 'win32') return `Run agy --settings '${SIGN_IN_SETTINGS}', ${then}.`;
-  const args = `--settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`;
-  return `Run one of these, ${then}:\n  Command Prompt: agy ${args}\n  PowerShell:     agy --% ${args}`;
+  const unset = [...STRIPPED_ENV, ...STRIPPED_PREFIXES.map((prefix) => `${prefix}*`)].join(', ');
+  const intro = `From an empty folder outside the project, in a shell where none of ${unset} is set, run:`;
+  const outro = 'Sign in with a personal Google account, not a Google Cloud project, then type /exit.';
+  const commands = platform === 'win32'
+    ? [
+      `  Command Prompt: agy --settings ${quoteWindowsArg(SIGN_IN_SETTINGS)}`,
+      `  PowerShell:     & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '${SIGN_IN_SETTINGS.replaceAll('"', '\\"')}' }`,
+    ]
+    : [`  agy --settings '${SIGN_IN_SETTINGS}'`];
+  return [intro, ...commands, outro].join('\n');
 }
 
 export const ANTIGRAVITY_SIGN_IN = antigravitySignIn();

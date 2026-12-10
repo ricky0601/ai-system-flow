@@ -209,12 +209,16 @@ test('the login check reaches agy without API keys, cloud credentials, or a gate
   assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
 }));
 
-test('names the sign-in command in the form each platform\'s shells accept', () => {
-  assert.equal(antigravitySignIn('darwin'), `Run agy --settings '{"modelProvider":""}', sign in with your Google account, then type /exit.`);
+test('names the sign-in command in the form each platform\'s shells accept, from an empty folder and a clean shell', () => {
+  // ci/windows-smoke.mjs runs the Windows lines through each shell and checks what agy receives.
+  const intro = 'From an empty folder outside the project, in a shell where none of GEMINI_API_KEY, AGY_ADC_AUTH, GOOGLE_*, AGY_LLM_GATEWAY_* is set, run:';
+  const outro = 'Sign in with a personal Google account, not a Google Cloud project, then type /exit.';
+  assert.equal(antigravitySignIn('darwin'), [intro, `  agy --settings '{"modelProvider":""}'`, outro].join('\n'));
   assert.equal(antigravitySignIn('win32'), [
-    'Run one of these, sign in with your Google account, then type /exit:',
+    intro,
     '  Command Prompt: agy --settings "{\\"modelProvider\\":\\"\\"}"',
-    '  PowerShell:     agy --% --settings "{\\"modelProvider\\":\\"\\"}"',
+    `  PowerShell:     & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '{\\"modelProvider\\":\\"\\"}' }`,
+    outro,
   ].join('\n'));
   assert.equal(ANTIGRAVITY_SIGN_IN, antigravitySignIn(process.platform));
 });
