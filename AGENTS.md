@@ -158,4 +158,6 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   publish. The `release-toolchain` job in `test.yml` runs the publish job's actions and Node on
   every pull request, so a toolchain change is tested before a release tag; change both together
   (`test/workflows.test.js` fails otherwise).
+- These pins fix which action code and Node version run, not the bytes `setup-node` downloads or
+  the runner image, and any `v*` tag push still starts a release. Both gaps are tracked in #20.
 - User-visible changes update `README.md` in the same change.
