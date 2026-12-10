@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { ChildProcess, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -132,8 +132,10 @@ test('an attached sign-in runs in an empty folder that is removed afterwards and
 });
 
 // Starts a sign-in that runs until the test writes release(), and returns it
-// once it has started, with its folder. It records a SIGTERM it receives.
-async function attachedSignIn() {
+// once it has started, with its folder. It records a SIGTERM it receives. A
+// watchdog ends it after 10 s, so a regression fails the test instead of
+// hanging it, and the test's end releases it and waits for it.
+async function attachedSignIn(t) {
   const dir = await tempDir();
   const [started, released, received] = ['started', 'released', 'received'].map((name) => path.join(dir, name));
   let folder;
@@ -143,19 +145,35 @@ async function attachedSignIn() {
     process.on('SIGTERM', (signal) => { fs.writeFileSync(${JSON.stringify(received)}, signal); process.exit(0); });
     fs.writeFileSync(${JSON.stringify(started)}, '');
     setInterval(() => { if (fs.existsSync(${JSON.stringify(released)})) process.exit(0); }, 20);
+    setTimeout(() => process.exit(9), 10_000);
   `;
   const signIn = inEmptyFolder((cwd) => {
     folder = cwd;
     return runAttachedProcess({ resolved: node, args: ['-e', script], cwd });
   }).finally(() => { settled = true; });
+  // Handled at once: the test may fail before it awaits the result.
+  signIn.catch(() => {});
+  const release = () => {
+    try {
+      writeFileSync(released, '');
+    } catch {
+      // The test folder is already gone; the watchdog ends the sign-in.
+    }
+  };
+  t.after(async () => {
+    release();
+    await signIn.catch(() => {});
+  });
   for (let i = 0; i < 250 && !existsSync(started); i++) await delay(20);
   assert.ok(existsSync(started), 'the sign-in started');
-  return { signIn, folder, settled: () => settled, release: () => writeFileSync(released, ''), received };
+  return { signIn, folder, settled: () => settled, release, received };
 }
 
-test('a terminal signal waits for the sign-in to exit, then removes its folder and reports the interruption', signalsCatchable, async () => {
+const signalTest = { ...signalsCatchable, timeout: 20_000 };
+
+test('a terminal signal waits for the sign-in to exit, then removes its folder and reports the interruption', signalTest, async (t) => {
   const listeners = signalListeners();
-  const { signIn, folder, settled, release } = await attachedSignIn();
+  const { signIn, folder, settled, release } = await attachedSignIn(t);
   // Sent to ai-system-flow only: the agent keeps running, as one that ignores Ctrl+C would.
   process.kill(process.pid, 'SIGINT');
   await delay(300);
@@ -167,12 +185,30 @@ test('a terminal signal waits for the sign-in to exit, then removes its folder a
   assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
 });
 
-test('a SIGTERM is passed on to the sign-in', signalsCatchable, async () => {
+test('a SIGTERM is passed on to the sign-in', signalTest, async (t) => {
   const listeners = signalListeners();
-  const { signIn, folder, received } = await attachedSignIn();
+  const { signIn, folder, received } = await attachedSignIn(t);
   process.kill(process.pid, 'SIGTERM');
   await assert.rejects(signIn, (error) => error instanceof AgentInterruptedError && error.exitCode === 143);
   assert.equal(readFileSync(received, 'utf8'), 'SIGTERM', 'the agent received the SIGTERM');
   assert.equal(existsSync(folder), false, 'the folder was removed');
   assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
+});
+
+test('an error from passing a signal on does not end the wait for a running sign-in', signalTest, async (t) => {
+  const kill = ChildProcess.prototype.kill;
+  // As Node reports a kill() that fails, such as EPERM.
+  ChildProcess.prototype.kill = function () {
+    this.emit('error', Object.assign(new Error('kill EPERM'), { code: 'EPERM' }));
+    return false;
+  };
+  t.after(() => { ChildProcess.prototype.kill = kill; });
+  const { signIn, folder, settled, release } = await attachedSignIn(t);
+  process.kill(process.pid, 'SIGTERM');
+  await delay(300);
+  assert.equal(settled(), false, 'still waiting for the agent');
+  assert.equal(existsSync(folder), true, 'the folder is kept while the agent runs');
+  release();
+  await assert.rejects(signIn, (error) => error instanceof AgentInterruptedError && error.exitCode === 143);
+  assert.equal(existsSync(folder), false, 'the folder was removed');
 });
