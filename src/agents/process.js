@@ -79,6 +79,9 @@ export function runAttachedProcess({ resolved, args, env, notInstalled, shellRef
     };
     for (const signal of ATTACHED_SIGNALS) process.on(signal, onSignal);
     child.on('error', (error) => {
+      // Once the agent runs, an error can only come from passing a signal on;
+      // its exit still decides, so its folder is not removed under it.
+      if (child.pid !== undefined) return;
       release();
       reject(error.code === 'ENOENT' ? new AgentError(notInstalled) : error);
     });
