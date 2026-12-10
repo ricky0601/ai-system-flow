@@ -18,8 +18,39 @@ test('skips PATH entries inside the project, as npx puts node_modules/.bin first
   const exists = only('/work/app/node_modules/.bin/codex', '/usr/local/bin/codex');
   const resolved = resolveCodexCommand({ platform: 'linux', env, exists, projectRoot: '/work/app' });
   assert.equal(resolved.command, '/usr/local/bin/codex');
-  // Folders above the project are outside it; the agent sees only checked entries.
-  assert.deepEqual(resolved.env, { PATH: '/work/node_modules/.bin:/usr/local/bin' });
+  // The agent sees only checked entries; the .bin above the project is skipped too.
+  assert.deepEqual(resolved.env, { PATH: '/usr/local/bin' });
+});
+
+test('skips node_modules/.bin of the folders above the project, as npx adds them, but not others', () => {
+  const projectRoot = '/repo/packages/web';
+  const mise = '/home/me/.local/share/mise/installs/npm-openai-codex/0.145.0/node_modules/.bin';
+  const npxCache = '/home/me/.npm/_npx/1a2b/node_modules/.bin';
+  const env = { PATH: ['/repo/packages/web/node_modules/.bin', '/repo/packages/node_modules/.bin', '/repo/node_modules/.bin', '/node_modules/.bin', npxCache, mise].join(':') };
+  const resolved = resolveCodexCommand({ platform: 'linux', env, exists: () => true, projectRoot });
+  assert.equal(resolved.command, `${npxCache}/codex`);
+  assert.deepEqual(resolved.env, { PATH: `${npxCache}:${mise}` });
+  assert.equal(resolveCodexCommand({ platform: 'linux', env: { PATH: `/repo/node_modules/.bin:${mise}` }, exists: () => true, projectRoot }).command, `${mise}/codex`, 'a version manager install is used');
+
+  // Only the exact node_modules/.bin pair is skipped.
+  for (const dir of ['/repo/node_modules/.binx', '/repo/node_modules2/.bin', '/repo/.bin', '/repo/node_modules/.bin/sub']) {
+    assert.equal(resolveCodexCommand({ platform: 'linux', env: { PATH: dir }, exists: () => true, projectRoot }).command, `${dir}/codex`, dir);
+  }
+  // A link to the workspace root's bin folder is skipped too.
+  const linked = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/opt/tools' }, exists: () => true, projectRoot,
+    realpath: (file) => (file === '/opt/tools' ? '/repo/node_modules/.bin' : file),
+  });
+  assert.deepEqual(linked, { aboveProject: '/opt/tools/codex' });
+
+  assert.deepEqual(resolveCodexCommand({ platform: 'linux', env: { PATH: '/repo/node_modules/.bin' }, exists: () => true, projectRoot }), { aboveProject: '/repo/node_modules/.bin/codex' });
+  assert.deepEqual(
+    resolveCodexCommand({ platform: 'linux', env: { PATH: '/repo/node_modules/.bin:/repo/packages/web/bin' }, exists: () => true, projectRoot }),
+    { insideProject: 'bin/codex' },
+    'a candidate inside the project is named first',
+  );
+  const win = resolveAntigravityCommand({ platform: 'win32', env: { Path: 'C:\\Repo\\NODE_MODULES\\.Bin;C:\\agy' }, exists: () => true, projectRoot: 'c:\\repo\\packages\\web' });
+  assert.deepEqual([win.command, win.env], ['C:\\agy\\agy.exe', { Path: 'C:\\agy' }]);
 });
 
 test('skips relative and empty PATH entries and never sends them to the agent', () => {
@@ -113,6 +144,10 @@ test('a found-only-inside agent is never started, and the message names the file
   await assert.rejects(runAttachedProcess({ ...options, shellRefused: 'refused' }), { name: 'AgentError', message });
   // Claude Code reports it too, not as a refused claude.cmd wrapper.
   await assert.rejects(getClaudeLoginStatus({ command: resolved }), { message: message.replaceAll('Codex', 'Claude Code') });
+  const above = { aboveProject: '/repo/node_modules/.bin/claude' };
+  await assert.rejects(getClaudeLoginStatus({ command: above }), {
+    message: 'Refusing to run Claude Code from node_modules/.bin above the analyzed project: /repo/node_modules/.bin/claude. Install Claude Code outside the project (for example globally) and make sure it is on PATH.',
+  });
 });
 
 test('opens the browser and stops Windows runs with system programs, never from the project', () => {

@@ -58,8 +58,9 @@ Do not weaken these without an explicit decision recorded in the commit message.
   stripped from the environment so runs never bill an API key.
 - **Agent executable**: each command resolves the agent CLI once with `resolveOnPath` in
   `src/agents/resolve.js` and passes that result to the sign-in check, `agent login`, and every
-  analysis run. Candidates inside the analyzed project (by path or link target) and relative
-  `PATH` entries are never run, and the agent's own `PATH` is limited to the checked entries.
+  analysis run. Candidates inside the analyzed project (by path or link target), in the
+  `node_modules/.bin` of the project or a folder above it (what npx adds), and in relative `PATH`
+  entries are never run, and the agent's own `PATH` is limited to the checked entries.
 - **Agent sandbox**: every agent runs in an empty temporary folder; the prompt is its only view of
   the project, sent on stdin.
   - Codex runs in a read-only sandbox with its tools disabled. Any tool-call event aborts the run

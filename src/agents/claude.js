@@ -273,6 +273,6 @@ function runClaude(args, { command, attached = false, ...options } = {}) {
   const env = claudeEnv();
   const resolved = command === undefined ? resolveClaudeCommand({ env }) : command;
   // A candidate found only in the project is reported by the process runner.
-  if (resolved && !resolved.insideProject && resolved.shell !== false) return Promise.reject(new AgentError(SHIM_ONLY));
+  if (resolved?.command && resolved.shell !== false) return Promise.reject(new AgentError(SHIM_ONLY));
   return (attached ? runAttachedProcess : runAgentProcess)({ resolved, args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
 }
