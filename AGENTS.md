@@ -155,5 +155,7 @@ Mac for changes that could behave differently there, and add `macos-latest` back
 - Workflow actions are pinned to full commit SHAs with the version as a comment, and updated only
   through Dependabot pull requests (`.github/dependabot.yml`). The exact Node version in `publish`
   (and the npm it bundles) is pinned too; bump it by hand. Never use a tag or a version range in a job that can
-  publish.
+  publish. The `release-toolchain` job in `test.yml` runs the publish job's actions and Node on
+  every pull request, so a toolchain change is tested before a release tag; change both together
+  (`test/workflows.test.js` fails otherwise).
 - User-visible changes update `README.md` in the same change.
