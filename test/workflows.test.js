@@ -5,108 +5,133 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { tempDir } from './helpers.js';
 
-// A line-based reader for the block-style YAML these two workflows use. Any
-// other form (flow mappings, quoted keys) fails the tests instead of being
-// skipped.
-const workflow = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8').split(/\r?\n/);
-const isComment = (line) => /^\s*#/.test(line);
+// These tests catch accidental drift in the release workflows (a one-file
+// Dependabot bump, a forgotten Node bump, a check made skippable). They read
+// only the block-style YAML subset the workflows use, structurally: any other
+// form (quoted or flow-style keys, unexpected nesting) fails the test instead
+// of being skipped.
+
+const KEY = /^([A-Za-z][A-Za-z0-9_-]*):(?: (.*))?$/;
+const readWorkflow = (name) => readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), 'utf8').split(/\r?\n/);
 const indentOf = (line) => line.length - line.trimStart().length;
+const isComment = (line) => /^\s*#/.test(line);
 
-/** The lines of one top-level job, up to the next job; comment lines never end it. */
-function job(lines, name) {
-  const start = lines.indexOf(`  ${name}:`);
-  assert.notEqual(start, -1, `job ${name}`);
-  const end = lines.findIndex((line, i) => i > start && /^ {2}\S/.test(line) && !isComment(line));
-  return lines.slice(start + 1, end === -1 ? undefined : end);
+function key(line, where) {
+  const match = KEY.exec(line.trim().replace(/^- /, ''));
+  assert.ok(match, `unsupported YAML in ${where}: ${line.trim()}`);
+  return [match[1], match[2] ?? ''];
 }
 
-/** The trimmed entries under the line equal to header, without comments or blank lines. */
-function block(lines, header) {
-  const start = lines.indexOf(header);
-  assert.notEqual(start, -1, header);
-  const entries = [];
-  for (const line of lines.slice(start + 1)) {
-    if (isComment(line) || !line.trim()) continue;
-    if (indentOf(line) <= indentOf(header)) break;
-    entries.push(line.trim());
-  }
-  return entries;
+/** The workflow-level permissions, as trimmed lines. */
+function workflowPermissions(lines) {
+  const start = lines.indexOf('permissions:');
+  assert.notEqual(start, -1, 'workflow permissions');
+  const end = lines.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) === 0);
+  return lines.slice(start + 1, end).filter((line) => line.trim() && !isComment(line)).map((line) => line.trim());
 }
-
-/** The job's own settings, before its steps. */
-const jobSettings = (jobLines) => jobLines.slice(0, jobLines.indexOf('    steps:')).filter((line) => line.trim() && !isComment(line)).map((line) => line.trim());
 
 /**
- * Each step of a job as its trimmed lines, in order, without comments or the
- * list dash. Every step must start with a plain block-style key.
+ * One job as { keys, steps }. Job keys hold their value or, for a nested
+ * block, its trimmed lines. Each step holds its keys; "with" and "env" are
+ * objects and a "run: |" block is the script text.
  */
-function steps(jobLines) {
-  const start = jobLines.indexOf('    steps:');
-  assert.notEqual(start, -1, 'steps');
-  const result = [];
-  for (const line of jobLines.slice(start + 1)) {
-    if (isComment(line) || !line.trim()) continue;
-    if (indentOf(line) < 6) break;
-    if (/^ {6}- /.test(line)) {
-      assert.match(line, /^ {6}- [a-z][a-z-]*:( |$)/, `unsupported step form: ${line.trim()}`);
-      result.push([]);
+function parseJob(lines, name) {
+  const start = lines.indexOf(`  ${name}:`);
+  assert.notEqual(start, -1, `job ${name}`);
+  const keys = {};
+  const steps = [];
+  let current = null; // [holder, key] receiving nested lines
+  let step = null;
+  let inSteps = false;
+  for (const line of lines.slice(start + 1)) {
+    const indent = indentOf(line);
+    if (!line.trim()) continue;
+    if (current?.[1] === 'run' && indent >= 10) {
+      current[0].run += `${line.slice(10)}\n`;
+      continue;
     }
-    result.at(-1).push(line.trim().replace(/^- /, ''));
+    if (isComment(line)) continue;
+    if (indent <= 2) break;
+    const where = `job ${name}`;
+    if (indent === 4) {
+      const [k, value] = key(line, where);
+      assert.ok(!(k in keys), `duplicate key ${k} in ${where}`);
+      keys[k] = value || [];
+      current = value ? null : [keys, k];
+      inSteps = k === 'steps';
+      step = null;
+    } else if (indent === 6 && inSteps && line.trim().startsWith('- ')) {
+      current = null;
+      step = {};
+      steps.push(step);
+      const [k, value] = key(line, where);
+      step[k] = value;
+    } else if (indent === 8 && step) {
+      const [k, value] = key(line, where);
+      assert.ok(!(k in step), `duplicate key ${k} in a step of ${where}`);
+      if (k === 'run' && value === '|') {
+        step.run = '';
+        current = [step, 'run'];
+      } else if ((k === 'with' || k === 'env') && !value) {
+        step[k] = {};
+        current = [step[k], k];
+      } else {
+        step[k] = value;
+      }
+    } else if (indent === 10 && step && (current?.[1] === 'with' || current?.[1] === 'env')) {
+      const [k, value] = key(line, where);
+      current[0][k] = value;
+    } else if (indent === 6 && !inSteps && Array.isArray(current?.[0][current[1]])) {
+      current[0][current[1]].push(line.trim());
+    } else {
+      assert.fail(`unsupported YAML in ${where}: ${line.trim()}`);
+    }
   }
-  return result;
+  return { keys, steps };
 }
 
-// Keys that let a step or job be skipped or fail without failing the run.
-const SKIPS = /^(if|continue-on-error):/;
-const withoutName = (step) => step.filter((entry) => !entry.startsWith('name: ')).sort();
-const actionSteps = (all) => all.filter((step) => step.some((entry) => entry.startsWith('uses: '))).map(withoutName);
+// Keys that let a job or step be skipped, fail without failing the run, or run elsewhere.
+const SKIPS = ['if', 'continue-on-error', 'shell'];
+const skippable = (object) => SKIPS.filter((k) => k in object);
+const actions = (job) => job.steps.filter((step) => 'uses' in step).map(({ uses, with: inputs = {} }) => ({ uses, with: inputs }));
 
 test('the release-toolchain check sets up the same actions and exact Node as the publish job', () => {
-  const publish = steps(job(workflow('publish.yaml'), 'publish'));
-  const check = steps(job(workflow('test.yml'), 'release-toolchain'));
-  const setup = publish.find((step) => step.some((entry) => entry.startsWith('uses: actions/setup-node@')));
-  assert.ok(setup?.some((entry) => /^node-version: '\d+\.\d+\.\d+'$/.test(entry)), 'the publish job pins an exact x.y.z Node');
-  // Every action step, in order, with all of its inputs, whatever the key order or step name.
-  assert.deepEqual(actionSteps(check), actionSteps(publish));
+  const publish = parseJob(readWorkflow('publish.yaml'), 'publish');
+  const check = parseJob(readWorkflow('test.yml'), 'release-toolchain');
+  const setup = actions(publish).find((step) => step.uses.startsWith('actions/setup-node@'));
+  assert.match(setup?.with['node-version'] ?? '', /^'\d+\.\d+\.\d+'$/, 'the publish job pins an exact x.y.z Node');
+  // Every action step, in order, with all of its inputs.
+  assert.deepEqual(actions(check), actions(publish));
 });
 
 test('the release-toolchain check runs exactly its checks after setup, read-only, and cannot be skipped', () => {
-  const lines = job(workflow('test.yml'), 'release-toolchain');
-  assert.deepEqual(block(lines, '    permissions:'), ['contents: read']);
-  assert.deepEqual(block(workflow('test.yml'), 'permissions:'), ['contents: read']);
-  assert.equal(jobSettings(lines).some((entry) => SKIPS.test(entry)), false, 'the job has no condition');
-  const all = steps(lines);
-  assert.equal(all.flat().some((entry) => SKIPS.test(entry)), false, 'no step has a condition or may fail');
-  // The commands after the two action steps, as an allowlist: nothing else runs.
-  assert.equal(actionSteps(all).length, 2);
-  assert.deepEqual(all.slice(2).map(withoutName), [
-    [
-      'node -e \'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)\' "$(npm --version)"',
-      'npm --version',
-      'run: |',
-    ],
-    ['run: npm test'],
-    ['run: npm pack --dry-run'],
+  const check = parseJob(readWorkflow('test.yml'), 'release-toolchain');
+  assert.deepEqual(check.keys.permissions, ['contents: read']);
+  assert.deepEqual(workflowPermissions(readWorkflow('test.yml')), ['contents: read']);
+  assert.deepEqual(skippable(check.keys), [], 'the job has no condition');
+  for (const step of check.steps) assert.deepEqual(skippable(step), [], 'no step has a condition, may fail, or changes shell');
+  // The two action steps first, then exactly these commands.
+  assert.deepEqual(check.steps.slice(0, 2).map((step) => 'uses' in step), [true, true]);
+  assert.deepEqual(check.steps.slice(2).map(({ name, ...rest }) => rest), [
+    { run: 'npm --version\nnode -e \'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)\' "$(npm --version)"\n' },
+    { run: 'npm test' },
+    { run: 'npm pack --dry-run' },
   ]);
 });
 
-/** The run script of the named step in release-draft, which must always run and stop the job on failure. */
+/** The script of the version check in release-draft, which must always run, in the default shell. */
 function versionCheckScript() {
-  const lines = job(workflow('publish.yaml'), 'release-draft');
-  assert.equal(jobSettings(lines).some((entry) => SKIPS.test(entry)), false, 'release-draft has no condition');
-  const start = lines.indexOf('      - name: Check the version');
-  assert.notEqual(start, -1, 'the Check the version step');
-  const next = lines.findIndex((line, i) => i > start && /^ {6}- /.test(line));
-  const step = lines.slice(start, next === -1 ? undefined : next);
-  assert.equal(step.some((line) => SKIPS.test(line.trim())), false, 'the step has no condition and may not fail');
-  const run = step.indexOf('        run: |');
-  assert.notEqual(run, -1, 'the step runs a script');
-  const script = step.slice(run + 1).map((line) => line.slice(10));
-  assert.ok(script.some((line) => line.trim() && !line.trim().startsWith('#')), 'the script is not empty');
-  return `${script.join('\n')}\n`;
+  const job = parseJob(readWorkflow('publish.yaml'), 'release-draft');
+  assert.deepEqual(skippable(job.keys), [], 'release-draft has no condition');
+  const named = job.steps.filter((step) => step.name === 'Check the version');
+  assert.equal(named.length, 1, 'one Check the version step');
+  assert.deepEqual(Object.keys(named[0]).sort(), ['name', 'run'], 'the step only runs its script');
+  assert.match(named[0].run, /\S/, 'the script is not empty');
+  return named[0].run;
 }
 
-// The version check only runs on a release tag; here it runs with stand-ins for gh and curl.
+// The version check only runs on a release tag; here it runs with stand-ins
+// for gh and curl, under bash -e as GitHub runs a default-shell step.
 const posixWithJq = process.platform === 'win32' || spawnSync('jq', ['--version']).error
   ? { skip: 'needs bash and jq' }
   : {};
