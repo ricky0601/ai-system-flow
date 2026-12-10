@@ -132,7 +132,7 @@ test('accepts only a Claude subscription login from a successful status command'
 test('signs in with claude auth login --claudeai from an empty folder and names both ways to sign in', async () => {
   // The fake succeeds only for exactly "auth login --claudeai", from an empty folder.
   await loginClaude({ command });
-  await withEnv({ FAKE_CLAUDE_LOGIN: 'fail' }, () => assert.rejects(loginClaude({ command }), /^AgentError: Claude Code sign-in did not complete\.$/))();
+  await withEnv({ FAKE_CLAUDE_LOGIN: 'fail' }, () => assert.rejects(loginClaude({ command }), (error) => error.message === `Claude Code sign-in did not complete. ${CLAUDE_SIGN_IN}`))();
   await assert.rejects(loginClaude({ command: { command: 'claude.cmd', prefixArgs: [], shell: null } }), /claude\.cmd wrapper/);
   assert.equal(CLAUDE_SIGN_IN, 'Sign in with your Claude account with "ai-system-flow agent login" or "claude auth login --claudeai".');
 });

@@ -218,7 +218,7 @@ test('signs in with agy acp --login from an empty folder and names both ways to 
     await loginAntigravity({ command });
     assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
   })();
-  await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), /^AgentError: Antigravity CLI sign-in did not complete.$/))();
+  await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), (error) => error.message === `Antigravity CLI sign-in did not complete. ${ANTIGRAVITY_SIGN_IN}`))();
   assert.equal(ANTIGRAVITY_SIGN_IN, 'Sign in with a personal Google account, not a Google Cloud project, with "ai-system-flow agent login" or "agy acp --login".');
 });
 

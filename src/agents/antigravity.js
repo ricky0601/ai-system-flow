@@ -189,7 +189,7 @@ export async function getAntigravityLoginStatus({ command, timeoutMs = STATUS_TI
   if (code !== 0 && [stderr, report?.error].some((text) => typeof text === 'string' && /please sign in to view account usage/i.test(text))) {
     return { loggedIn: false, method: null };
   }
-  throw new AgentError(`ai-system-flow could not verify ${LABEL} sign-in. Check "agy usage --json" with a Google account and try again.`);
+  throw new AgentError(`ai-system-flow could not verify ${LABEL} sign-in. Check "agy usage --json" with a Google account and try again. "ai-system-flow agent login" needs this check too; to sign in without it, run "agy acp --login" from a folder outside the project.`);
 }
 
 /**
@@ -229,7 +229,7 @@ export async function requireAntigravityLogin({ command } = {}) {
 /** Runs agy's own sign-in in an empty folder, attached to the terminal. */
 export async function loginAntigravity({ command } = {}) {
   const code = await inEmptyFolder((cwd) => runAgy(LOGIN_ARGS, { command, cwd, attached: true }));
-  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete.`);
+  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete. ${ANTIGRAVITY_SIGN_IN}`);
 }
 
 /** command overrides the resolved CLI, for tests. model null or undefined uses the account's default. */
