@@ -163,6 +163,8 @@ const STATUS_ARGS = ['--settings', JSON.stringify({ modelProvider: '', useG1Cred
 // The report is fetched from the backend; a locked keyring or a stalled request
 // must not hang "agent status" or "start".
 const STATUS_TIMEOUT_MS = 2 * 60_000;
+// Versions the session settings and event checks were verified with.
+const TESTED_VERSIONS = '1.5.27 or later 1.5.x';
 // Interactive sign-in also ignores a saved API-key provider, which would
 // otherwise stop agy at startup once GEMINI_API_KEY is removed.
 const LOGIN_ARGS = ['--settings', JSON.stringify({ modelProvider: '' })];
@@ -202,9 +204,36 @@ export async function getAntigravityLoginStatus({ command, timeoutMs = STATUS_TI
   throw new AgentError(`ai-system-flow could not verify ${LABEL} sign-in. Check "agy usage --json" with a Google account and try again.`);
 }
 
+/**
+ * The installed version when it is outside the tested range, 'unknown' when it
+ * cannot be read, or null. Other versions still run: the checks during a run
+ * stop a session that no longer starts locked or that does more than answer.
+ */
+export function untestedAntigravityVersion(text) {
+  const match = /^(\d+)\.(\d+)\.(\d+)\s*$/.exec(String(text).trim());
+  if (!match) return 'unknown';
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major === 1 && minor === 5 && patch >= 27 ? null : match[0];
+}
+
+async function warnIfUntestedVersion({ command }) {
+  let version;
+  try {
+    const { code, stdout } = await inEmptyFolder((cwd) => runAgy(['--version'], { command, cwd, timeoutMs: STATUS_TIMEOUT_MS }));
+    version = untestedAntigravityVersion(code === 0 ? stdout : '');
+  } catch {
+    version = 'unknown';
+  }
+  if (version) {
+    process.stderr.write(`Warning: ${LABEL} version ${version} has not been tested with ai-system-flow (tested: ${TESTED_VERSIONS}). The run stops if agy does not start locked or does more than answer.\n`);
+  }
+}
+
+/** Also warns, without stopping, when the installed agy is outside the tested versions. */
 export async function requireAntigravityLogin({ command } = {}) {
   const status = await getAntigravityLoginStatus({ command });
   if (!status.loggedIn) throw new AgentError(`${LABEL} is not signed in with a Google account. Run "ai-system-flow agent login" first.`);
+  await warnIfUntestedVersion({ command });
 }
 
 export async function loginAntigravity({ command } = {}) {

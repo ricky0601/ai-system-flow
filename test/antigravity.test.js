@@ -10,7 +10,7 @@ import { AgentInterruptedError } from '../src/agents/process.js';
 import { EXTRACTION_SCHEMA } from '../src/schemas.js';
 import {
   antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus, inspectAntigravityEvent,
-  loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, usageFromAntigravityResult,
+  loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, untestedAntigravityVersion, usageFromAntigravityResult,
 } from '../src/agents/antigravity.js';
 import { tempDir } from './helpers.js';
 
@@ -162,6 +162,35 @@ test('checks Google sign-in with the dedicated JSON quota command in an empty fo
     await assert.rejects(requireAntigravityLogin({ command }), /not signed in with a Google account/);
   })();
   await requireAntigravityLogin({ command });
+});
+
+test('reads which agy versions were not tested', () => {
+  for (const text of ['1.5.27\n', '1.5.40']) assert.equal(untestedAntigravityVersion(text), null, text);
+  for (const text of ['1.5.26', '1.6.0', '2.0.0']) assert.equal(untestedAntigravityVersion(text), text);
+  for (const text of ['', 'agy 1.5.27', '1.5']) assert.equal(untestedAntigravityVersion(text), 'unknown', text);
+});
+
+async function stderrOf(fn) {
+  const write = process.stderr.write;
+  let written = '';
+  process.stderr.write = (chunk) => { written += chunk; return true; };
+  try {
+    await fn();
+  } finally {
+    process.stderr.write = write;
+  }
+  return written;
+}
+
+test('warns about an untested agy version after sign-in and still continues', async () => {
+  assert.equal(await stderrOf(() => requireAntigravityLogin({ command })), '', 'tested version');
+  for (const version of ['1.6.0', 'not a version']) {
+    const warning = await stderrOf(withEnv({ FAKE_AGY_VERSION: version }, () => requireAntigravityLogin({ command })));
+    assert.match(warning, new RegExp(`^Warning: Antigravity CLI version ${version === '1.6.0' ? '1\\.6\\.0' : 'unknown'} has not been tested`), version);
+  }
+  // The version is checked only once sign-in is confirmed.
+  const signedOut = await stderrOf(withEnv({ FAKE_AGY_LOGIN: 'none', FAKE_AGY_VERSION: '1.6.0' }, () => assert.rejects(requireAntigravityLogin({ command }), /not signed in/)));
+  assert.equal(signedOut, '');
 });
 
 test('distinguishes an unverified quota response from sign-out', async () => {
