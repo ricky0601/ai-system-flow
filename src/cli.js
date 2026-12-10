@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { AGENTS } from './agents/index.js';
 import { agentEnv, AgentInterruptedError } from './agents/process.js';
@@ -191,7 +192,7 @@ async function start({ cwd, flags, out }) {
  */
 export function browserCommand(url, { platform = process.platform, env = process.env, projectRoot, exists = isExecutableFile } = {}) {
   if (platform === 'darwin') return { command: '/usr/bin/open', args: [url], env };
-  if (platform === 'win32') return { command: windowsSystemProgram('cmd.exe', env), args: ['/c', 'start', '', url], env };
+  if (platform === 'win32') return { command: windowsSystemProgram('cmd.exe', env), args: ['/d', '/c', 'start', '', url], env };
   const resolved = resolveOnPath({ platform, env, projectRoot, candidate(dir, p) {
     const file = p.join(dir, 'xdg-open');
     return exists(file) ? { resolved: { command: file, prefixArgs: [], shell: false }, files: [file] } : null;
@@ -203,7 +204,8 @@ export function browserCommand(url, { platform = process.platform, env = process
 function openBrowser(url, projectRoot) {
   const browser = browserCommand(url, { projectRoot });
   if (!browser) return;
-  const child = spawn(browser.command, browser.args, { env: browser.env, stdio: 'ignore', detached: true });
+  // Not in the project folder, which Windows and some openers search for programs.
+  const child = spawn(browser.command, browser.args, { cwd: os.tmpdir(), env: browser.env, stdio: 'ignore', detached: true });
   child.on('error', () => {});
   child.unref();
 }
