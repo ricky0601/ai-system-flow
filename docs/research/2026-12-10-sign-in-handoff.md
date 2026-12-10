@@ -79,3 +79,10 @@ Then `npm version minor`, `git push --follow-tags`, and edit the release notes (
 - Issue #3 open (umbrella: more agent CLIs).
 - `docs/research/` files are committed on `fix/sign-in-guidance` (PR #15).
 - Step 1 verified on macOS (results above); next is step 2 in a new session.
+
+## Step 2 progress
+
+- `326cfa6` on `fix/sign-in-guidance` (local, not pushed): `agent login` restored as described
+  above; `npm test` passes on macOS. `ci/windows-smoke.mjs` now runs the attached sign-in for
+  all three agents instead of the per-shell agy commands; not yet run on Windows.
+- Remaining: four-reviewer self-review, push so Windows CI runs, then merge #15.
