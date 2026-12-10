@@ -385,6 +385,7 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
   assert.equal(blocked.code, 1);
   assert.match(blocked.stdout, /Sending the file contents to Antigravity CLI with your Google account/);
   assert.match(blocked.stderr, /Antigravity CLI attempted a disallowed action \(run_command\)/);
+  assert.doesNotMatch(blocked.stderr, /has not been tested/, 'the version check used the same agy');
 
   // A taken port makes start stop right after saving instead of serving.
   const blocker = net.createServer();

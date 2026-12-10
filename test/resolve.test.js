@@ -119,7 +119,7 @@ test('opens the browser and stops Windows runs with system programs, never from 
   const url = 'http://127.0.0.1:4317';
   assert.equal(browserCommand(url, { platform: 'darwin', env: { PATH: '/work/app/node_modules/.bin' } }).command, '/usr/bin/open');
   const win = browserCommand(url, { platform: 'win32', env: { SystemRoot: 'D:\\Win', Path: 'C:\\app\\node_modules\\.bin' } });
-  assert.deepEqual([win.command, win.args], ['D:\\Win\\System32\\cmd.exe', ['/c', 'start', '', url]]);
+  assert.deepEqual([win.command, win.args], ['D:\\Win\\System32\\cmd.exe', ['/d', '/c', 'start', '', url]]);
   assert.equal(windowsSystemProgram('taskkill.exe', { SYSTEMROOT: 'C:\\WINDOWS' }), 'C:\\WINDOWS\\System32\\taskkill.exe');
   assert.equal(windowsSystemProgram('taskkill.exe', { SystemRoot: 'Windows' }), 'C:\\Windows\\System32\\taskkill.exe', 'a relative SystemRoot is not used');
 
