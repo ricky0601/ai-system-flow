@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { AgentError, codexExecArgs, createCodexRunner, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
+import { AgentError, codexEnv, codexExecArgs, createCodexRunner, inspectCodexEvent, quoteWindowsArg, resolveCodexCommand, usageFromEvent } from '../src/agents/codex.js';
 import { tempDir } from './helpers.js';
 
 test('runs codex directly outside Windows', () => {
@@ -17,6 +17,11 @@ test('on Windows, runs the npm shim entry with Node, prefers codex.exe, and fall
   assert.deepEqual(resolve(['C:\\bin\\codex.exe', `${npmDir}\\codex.cmd`, entry]), { command: 'C:\\bin\\codex.exe', prefixArgs: [], shell: false });
   assert.deepEqual(resolve([`${npmDir}\\codex.cmd`]), { command: `${npmDir}\\codex.cmd`, prefixArgs: [], shell: true });
   assert.equal(resolve([]), null);
+});
+
+test('removes API-key and endpoint variables in any case, as Windows reads them', () => {
+  const env = codexEnv({ PATH: '/bin', OPENAI_API_KEY: 'k', openai_api_key: 'k', Codex_Api_Key: 'k', OpenAI_Base_URL: 'u', OPENAI_ORG: 'o' });
+  assert.deepEqual(env, { PATH: '/bin', OPENAI_ORG: 'o' });
 });
 
 test('quotes arguments for a Windows command line', () => {

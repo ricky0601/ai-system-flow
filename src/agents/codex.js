@@ -17,6 +17,15 @@ export const CODEX_SIGN_IN = 'Sign in with "ai-system-flow agent login" or "code
 const SHIM_SIGN_IN = 'Codex was found only as a codex.cmd wrapper, which "ai-system-flow agent login" does not start through a shell. Sign in with "codex login" (add "--device-auth" on a remote or headless machine).';
 const NOT_INSTALLED = `Codex CLI was not found. Install it with "npm install -g @openai/codex". ${CODEX_SIGN_IN}`;
 
+/** The environment Codex runs with. Names match in any case, as Windows reads them. */
+export function codexEnv(base = process.env) {
+  const env = { ...base };
+  for (const key of Object.keys(env)) {
+    if (STRIPPED_ENV.includes(key.toUpperCase())) delete env[key];
+  }
+  return env;
+}
+
 export function codexExecArgs({ workDir, schemaFile, outputFile }) {
   return [
     '-a', 'never',
@@ -173,7 +182,6 @@ function describeFailure(lastError, stderr) {
 }
 
 function runCodex(args, { attached = false, ...options } = {}) {
-  const env = { ...process.env };
-  for (const key of STRIPPED_ENV) delete env[key];
+  const env = codexEnv();
   return (attached ? runAttachedProcess : runAgentProcess)({ resolved: resolveCodexCommand({ env }), args, env, label: 'Codex', notInstalled: NOT_INSTALLED, shellRefused: SHIM_SIGN_IN, ...options });
 }
