@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   CLAUDE_SIGN_IN, claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, loginClaude, requireClaudeSubscription,
-  resolveClaudeCommand, usageFromClaudeResult,
+  resolveClaudeCommand as resolveClaude, usageFromClaudeResult,
 } from '../src/agents/claude.js';
 import { tempDir } from './helpers.js';
 
@@ -99,7 +99,12 @@ test('reads token usage from the result, counting cached input as input', () => 
 test('on Windows, prefers claude.exe, runs the npm package binary directly, and refuses other shims', () => {
   const env = { Path: 'C:\\a;C:\\b' };
   const only = (...files) => (file) => files.includes(file);
-  assert.deepEqual(resolveClaudeCommand({ platform: 'linux' }), { command: 'claude', prefixArgs: [], shell: false });
+  // The PATH entries passed on to the agent are covered in resolve.test.js.
+  const resolveClaudeCommand = (options) => {
+    const resolved = resolveClaude(options);
+    return resolved && { command: resolved.command, prefixArgs: resolved.prefixArgs, shell: resolved.shell };
+  };
+  assert.deepEqual(resolveClaudeCommand({ platform: 'linux', env: { PATH: '/a:/b' }, exists: only('/b/claude') }), { command: '/b/claude', prefixArgs: [], shell: false });
   assert.deepEqual(resolveClaudeCommand({ platform: 'win32', env, exists: only('C:\\b\\claude.exe') }), { command: 'C:\\b\\claude.exe', prefixArgs: [], shell: false });
   const entry = 'C:\\a\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
   assert.deepEqual(resolveClaudeCommand({ platform: 'win32', env, exists: only('C:\\a\\claude.cmd', entry) }), { command: entry, prefixArgs: [], shell: false });

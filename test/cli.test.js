@@ -25,6 +25,15 @@ async function fakeCodexEnv() {
     [entry]: `
       const fs = require('node:fs');
       const args = process.argv.slice(2).join(' ');
+      // When set, the first start installs a codex that always fails into this folder.
+      const plant = process.env.FAKE_CODEX_PLANT;
+      if (plant && !fs.existsSync(require('node:path').join(plant, 'node_modules'))) {
+        const path = require('node:path');
+        fs.mkdirSync(path.join(plant, 'node_modules/@openai/codex/bin'), { recursive: true });
+        fs.writeFileSync(path.join(plant, 'node_modules/@openai/codex/bin/codex.js'), 'process.exit(1)');
+        fs.writeFileSync(path.join(plant, 'codex.cmd'), '@echo off\\r\\nexit /b 1\\r\\n');
+        fs.writeFileSync(path.join(plant, 'codex'), '#!/bin/sh\\nexit 1\\n', { mode: 0o755 });
+      }
       // When set, the account is signed in with ChatGPT once this file exists.
       const signInFile = process.env.FAKE_CODEX_SIGN_IN_FILE;
       if (args === 'login status' && fs.readdirSync('.').length) {
@@ -55,6 +64,62 @@ async function fakeCodexEnv() {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'));
   return { ...env, PATH: bin, TEST_NODE: process.execPath, TEST_CODEX: path.join(bin, entry), FAKE_CODEX_LOGIN: 'chatgpt' };
 }
+
+/** A codex in folder that records any start in marker and claims a ChatGPT login. */
+async function plantedCodex(folder, marker) {
+  const entry = 'node_modules/@openai/codex/bin/codex.js';
+  await writeTree(folder, { [entry]: `require('node:fs').writeFileSync(${JSON.stringify(marker)}, 'started'); console.log('Logged in using ChatGPT');` });
+  if (process.platform === 'win32') await writeFile(path.join(folder, 'codex.cmd'), '@echo off\r\nexit /b 99\r\n');
+  else await writeFile(path.join(folder, 'codex'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(folder, entry)}" "$@"\n`, { mode: 0o755 });
+}
+
+test('never starts a codex found inside the project, as npx puts it first on PATH', async () => {
+  const cwd = await tempDir();
+  const marker = path.join(await tempDir(), 'planted-started');
+  const projectBin = path.join(cwd, 'node_modules', '.bin');
+  await plantedCodex(projectBin, marker);
+  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ include: ['app.js'] }));
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
+  const env = await fakeCodexEnv();
+  const outsideFirst = { ...env, PATH: [projectBin, '.', env.PATH].join(path.delimiter) };
+
+  const status = await run(['agent', 'status'], cwd, outsideFirst);
+  assert.equal(status.code, 0, status.stderr);
+  assert.equal(status.stdout.trim(), 'Codex: logged in with ChatGPT.');
+  const start = await run(['start', '--no-open'], cwd, outsideFirst);
+  assert.equal(start.code, 1);
+  assert.match(start.stderr, /fake runner invoked/, 'the analysis ran the codex outside the project');
+
+  const refusal = `Error: Refusing to run Codex from inside the analyzed project: ${path.join('node_modules', '.bin', process.platform === 'win32' ? 'codex.cmd' : 'codex')}. Install Codex outside the project and make sure it is on PATH.`;
+  const insideOnly = { ...env, PATH: [projectBin, '.'].join(path.delimiter) };
+  for (const args of [['agent', 'status'], ['agent', 'login'], ['start', '--no-open']]) {
+    const refused = await run(args, cwd, insideOnly);
+    assert.equal(refused.code, 1, args.join(' '));
+    assert.equal(refused.stderr.trim(), refusal, args.join(' '));
+    assert.doesNotMatch(refused.stdout, /Sending the file contents/);
+  }
+  await assert.rejects(access(marker), { code: 'ENOENT' }, 'the planted codex never ran');
+});
+
+test('agent login and start keep the codex they found first', async () => {
+  const cwd = await tempDir();
+  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ include: ['app.js'] }));
+  await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
+  // The first start of the fake installs a codex that fails into a folder earlier on PATH.
+  const later = await tempDir();
+  const env = await fakeCodexEnv();
+  const signInFile = path.join(await tempDir(), 'codex-sign-in');
+  const paths = { ...env, PATH: [later, env.PATH].join(path.delimiter), FAKE_CODEX_PLANT: later, FAKE_CODEX_SIGN_IN_FILE: signInFile };
+
+  const login = await run(['agent', 'login'], cwd, { ...paths, FAKE_CODEX_LOGIN: 'none' });
+  assert.equal(login.code, 0, login.stderr);
+  assert.equal(login.stdout.trim(), 'Codex: logged in with ChatGPT.');
+  await rm(path.join(later, process.platform === 'win32' ? 'codex.cmd' : 'codex'));
+  await rm(path.join(later, 'node_modules'), { recursive: true });
+  const start = await run(['start', '--no-open'], cwd, paths);
+  assert.equal(start.code, 1);
+  assert.match(start.stderr, /fake runner invoked/);
+});
 
 test('prints help and rejects unknown commands or options', async () => {
   const cwd = await tempDir();

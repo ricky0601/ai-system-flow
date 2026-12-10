@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { AgentError, inEmptyFolder, quoteWindowsArg, runAgentProcess, runAttachedProcess } from './process.js';
+import { isExecutableFile, resolveOnPath } from './resolve.js';
 
 export { AgentError, quoteWindowsArg };
 
@@ -77,37 +78,42 @@ export function usageFromEvent(event) {
 }
 
 /**
- * How to start Codex. On Windows, npm installs it as a codex.cmd shim, which
- * spawn() cannot run without a shell, so the shim's JavaScript entry is run with
- * this Node instead. A native codex.exe is used directly. A shell is the last
- * resort for other shims. Returns null when Codex is not on PATH.
+ * How to start Codex, found once on PATH outside projectRoot (resolveOnPath).
+ * On Windows, npm installs it as a codex.cmd shim, which spawn() cannot run
+ * without a shell, so the shim's JavaScript entry is run with this Node instead.
+ * A native codex.exe is used directly. A shell is the last resort for other
+ * shims. Returns null when Codex is not on PATH.
  */
-export function resolveCodexCommand({ platform = process.platform, env = process.env, exists = existsSync, nodePath = process.execPath } = {}) {
-  if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
-  const dirs = String((pathKey && env[pathKey]) ?? '').split(';').map((dir) => dir.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
-  for (const dir of dirs) {
-    const exe = path.win32.join(dir, 'codex.exe');
-    if (exists(exe)) return { command: exe, prefixArgs: [], shell: false };
-    const shim = path.win32.join(dir, 'codex.cmd');
-    if (exists(shim)) {
-      const entry = path.win32.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-      if (exists(entry)) return { command: nodePath, prefixArgs: [entry], shell: false };
-      return { command: shim, prefixArgs: [], shell: true };
-    }
+export function resolveCodexCommand({ platform = process.platform, env = process.env, exists, nodePath = process.execPath, projectRoot, realpath } = {}) {
+  if (platform !== 'win32') {
+    const check = exists ?? isExecutableFile;
+    return resolveOnPath({ platform, env, projectRoot, realpath, candidate(dir, p) {
+      const file = p.join(dir, COMMAND);
+      return check(file) ? { resolved: { command: file, prefixArgs: [], shell: false }, files: [file] } : null;
+    } });
   }
-  return null;
+  const check = exists ?? existsSync;
+  return resolveOnPath({ platform, env, projectRoot, realpath, candidate(dir, p) {
+    const exe = p.join(dir, 'codex.exe');
+    if (check(exe)) return { resolved: { command: exe, prefixArgs: [], shell: false }, files: [exe] };
+    const shim = p.join(dir, 'codex.cmd');
+    if (!check(shim)) return null;
+    const entry = p.join(dir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    if (check(entry)) return { resolved: { command: nodePath, prefixArgs: [entry], shell: false }, files: [shim, entry] };
+    return { resolved: { command: shim, prefixArgs: [], shell: true }, files: [shim] };
+  } });
 }
 
-export async function getCodexLoginStatus() {
+/** command is a resolveCodexCommand result; without one, Codex is looked up on PATH. */
+export async function getCodexLoginStatus({ command } = {}) {
   // Like every launch, in an empty folder rather than the project.
-  const { code, stdout, stderr } = await inEmptyFolder((cwd) => runCodex(['login', 'status'], { cwd }));
+  const { code, stdout, stderr } = await inEmptyFolder((cwd) => runCodex(['login', 'status'], { command, cwd }));
   if (code !== 0) return { loggedIn: false, method: null };
   return { loggedIn: true, method: /Logged in using ChatGPT/i.test(`${stdout}\n${stderr}`) ? 'chatgpt' : 'other' };
 }
 
-export async function requireChatGptLogin() {
-  const status = await getCodexLoginStatus();
+export async function requireChatGptLogin({ command } = {}) {
+  const status = await getCodexLoginStatus({ command });
   if (!status.loggedIn) throw new AgentError(`Codex is not logged in. ${CODEX_SIGN_IN}`);
   if (status.method !== 'chatgpt') {
     throw new AgentError(`Codex is logged in with an API key or another method. ai-system-flow uses your ChatGPT login. ${CODEX_SIGN_IN}`);
@@ -115,12 +121,12 @@ export async function requireChatGptLogin() {
 }
 
 /** Runs Codex's own sign-in in an empty folder, attached to the terminal. */
-export async function loginCodex({ deviceAuth = false } = {}) {
-  const code = await inEmptyFolder((cwd) => runCodex(deviceAuth ? ['login', '--device-auth'] : ['login'], { cwd, attached: true }));
+export async function loginCodex({ deviceAuth = false, command } = {}) {
+  const code = await inEmptyFolder((cwd) => runCodex(deviceAuth ? ['login', '--device-auth'] : ['login'], { command, cwd, attached: true }));
   if (code !== 0) throw new AgentError(`Codex sign-in did not complete. ${CODEX_SIGN_IN}`);
 }
 
-export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
+export function createCodexRunner({ timeoutMs = 15 * 60_000, command } = {}) {
   return async function runAgent({ prompt, schema, onStop, stopped }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
     try {
@@ -134,6 +140,7 @@ export function createCodexRunner({ timeoutMs = 15 * 60_000 } = {}) {
       let lastError = null;
       let usage = null;
       const { code, stderr } = await runCodex(codexExecArgs({ workDir, schemaFile, outputFile }), {
+        command,
         cwd: workDir,
         input: prompt,
         timeoutMs,
@@ -182,7 +189,8 @@ function describeFailure(lastError, stderr) {
   return `Codex exited with an error${message ? `: ${message}` : '.'}`;
 }
 
-function runCodex(args, { attached = false, ...options } = {}) {
+function runCodex(args, { command, attached = false, ...options } = {}) {
   const env = codexEnv();
-  return (attached ? runAttachedProcess : runAgentProcess)({ resolved: resolveCodexCommand({ env }), args, env, label: 'Codex', notInstalled: NOT_INSTALLED, shellRefused: SHIM_SIGN_IN, ...options });
+  const resolved = command === undefined ? resolveCodexCommand({ env }) : command;
+  return (attached ? runAttachedProcess : runAgentProcess)({ resolved, args, env, label: 'Codex', notInstalled: NOT_INSTALLED, shellRefused: SHIM_SIGN_IN, ...options });
 }

@@ -1,12 +1,12 @@
-import { ANTIGRAVITY_SIGN_IN, createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, requireAntigravityLogin } from './antigravity.js';
-import { CLAUDE_SIGN_IN, createClaudeRunner, getClaudeLoginStatus, loginClaude, requireClaudeSubscription } from './claude.js';
-import { CODEX_SIGN_IN, createCodexRunner, getCodexLoginStatus, loginCodex, requireChatGptLogin } from './codex.js';
+import { ANTIGRAVITY_SIGN_IN, antigravityEnv, createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand } from './antigravity.js';
+import { CLAUDE_SIGN_IN, claudeEnv, createClaudeRunner, getClaudeLoginStatus, loginClaude, requireClaudeSubscription, resolveClaudeCommand } from './claude.js';
+import { CODEX_SIGN_IN, codexEnv, createCodexRunner, getCodexLoginStatus, loginCodex, requireChatGptLogin, resolveCodexCommand } from './codex.js';
 
 export const DEFAULT_AGENT = 'codex';
 
 function loginStatus(getStatus, { label, method, account, signIn }) {
-  return async () => {
-    const status = await getStatus();
+  return async (options) => {
+    const status = await getStatus(options);
     if (!status.loggedIn) {
       return { ready: false, message: `${label}: not logged in. ${signIn}` };
     }
@@ -17,10 +17,16 @@ function loginStatus(getStatus, { label, method, account, signIn }) {
   };
 }
 
+/**
+ * Every agent entry has resolveCommand({ projectRoot }), whose result is passed
+ * as command to its getLoginStatus, login, requireLogin, and createRunner, so
+ * one command invocation checks and runs the same executable.
+ */
 export const AGENTS = Object.freeze({
   codex: Object.freeze({
     label: 'Codex',
     supportsDeviceAuth: true,
+    resolveCommand: ({ projectRoot }) => resolveCodexCommand({ env: codexEnv(), projectRoot }),
     login: loginCodex,
     requireLogin: requireChatGptLogin,
     createRunner: createCodexRunner,
@@ -33,6 +39,7 @@ export const AGENTS = Object.freeze({
     // account's own default can be a model that needs usage credits.
     defaultModel: 'sonnet',
     supportsDeviceAuth: false,
+    resolveCommand: ({ projectRoot }) => resolveClaudeCommand({ env: claudeEnv(), projectRoot }),
     login: loginClaude,
     requireLogin: requireClaudeSubscription,
     createRunner: createClaudeRunner,
@@ -42,6 +49,7 @@ export const AGENTS = Object.freeze({
   antigravity: Object.freeze({
     label: 'Antigravity CLI',
     supportsDeviceAuth: false,
+    resolveCommand: ({ projectRoot }) => resolveAntigravityCommand({ env: antigravityEnv(), projectRoot }),
     login: loginAntigravity,
     requireLogin: requireAntigravityLogin,
     createRunner: createAntigravityRunner,

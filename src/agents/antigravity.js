@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { schemaProblem } from '../validate.js';
 import { AgentError, AgentInterruptedError, inEmptyFolder, runAgentProcess, runAttachedProcess } from './process.js';
+import { isExecutableFile, resolveOnPath } from './resolve.js';
 
 const COMMAND = 'agy';
 const LABEL = 'Antigravity CLI';
@@ -140,26 +141,26 @@ export function usageFromAntigravityResult(result) {
 }
 
 /**
- * How to start agy. Its installer puts a native agy.exe in
- * %LOCALAPPDATA%\agy\bin; only an agy.exe file in a fully qualified PATH
- * folder is run, never through a shell.
+ * How to start agy, found once on PATH outside projectRoot (resolveOnPath).
+ * Its Windows installer puts a native agy.exe in %LOCALAPPDATA%\agy\bin; only
+ * an agy.exe file is run there, never through a shell.
  */
-export function resolveAntigravityCommand({ platform = process.platform, env = process.env, stat = statSync } = {}) {
-  if (platform !== 'win32') return { command: COMMAND, prefixArgs: [], shell: false };
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
-  const dirs = String((pathKey && env[pathKey]) ?? '').split(';');
-  for (const entry of dirs) {
-    const dir = entry.trim().replace(/^"(.*)"$/, '$1');
-    // Windows treats \tools as absolute, but it depends on the current drive.
-    if (!path.win32.isAbsolute(dir) || path.win32.parse(dir).root.length <= 1) continue;
-    const exe = path.win32.join(dir, 'agy.exe');
-    try {
-      if (stat(exe, { throwIfNoEntry: false })?.isFile()) return { command: exe, prefixArgs: [], shell: false };
-    } catch {
-      // An inaccessible PATH entry should not mask a later executable.
-    }
+export function resolveAntigravityCommand({ platform = process.platform, env = process.env, exists, projectRoot, realpath } = {}) {
+  const name = platform === 'win32' ? 'agy.exe' : COMMAND;
+  const check = exists ?? (platform === 'win32' ? isRegularFile : isExecutableFile);
+  return resolveOnPath({ platform, env, projectRoot, realpath, candidate(dir, p) {
+    const file = p.join(dir, name);
+    return check(file) ? { resolved: { command: file, prefixArgs: [], shell: false }, files: [file] } : null;
+  } });
+}
+
+function isRegularFile(file) {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    // An inaccessible PATH entry should not mask a later executable.
+    return false;
   }
-  return null;
 }
 
 // The standalone quota command does not send a model prompt. agy 1.5.27
@@ -292,5 +293,5 @@ function describeFailure(reported, stderr) {
 
 function runAgy(args, { command, attached = false, ...options } = {}) {
   const env = antigravityEnv();
-  return (attached ? runAttachedProcess : runAgentProcess)({ resolved: command ?? resolveAntigravityCommand({ env }), args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
+  return (attached ? runAttachedProcess : runAgentProcess)({ resolved: command === undefined ? resolveAntigravityCommand({ env }) : command, args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
 }
