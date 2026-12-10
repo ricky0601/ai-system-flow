@@ -57,13 +57,22 @@ export async function inEmptyFolder(fn) {
 
 /**
  * Why an agent cannot be started: not installed, or found only inside the
- * analyzed project (see resolveOnPath). resolved.env limits the agent's PATH to
- * the entries that were checked.
+ * analyzed project (see resolveOnPath).
  */
 function refuse(resolved, { label, notInstalled }) {
   if (!resolved) return new AgentError(notInstalled);
   if (resolved.insideProject) return new AgentError(insideProjectMessage(label, resolved.insideProject));
   return null;
+}
+
+/** env with PATH, in every spelling, replaced by the entries the resolver checked. */
+export function agentEnv(env, resolved) {
+  if (!resolved.env) return env;
+  const result = { ...env };
+  for (const key of Object.keys(result)) {
+    if (key.toUpperCase() === 'PATH' && (process.platform === 'win32' || key === 'PATH')) delete result[key];
+  }
+  return { ...result, ...resolved.env };
 }
 
 /**
@@ -81,7 +90,7 @@ export function runAttachedProcess({ resolved, args, env, label, notInstalled, s
   if (refusal) return Promise.reject(refusal);
   if (resolved.shell !== false) return Promise.reject(new AgentError(shellRefused));
   return new Promise((resolve, reject) => {
-    const child = spawn(resolved.command, [...resolved.prefixArgs, ...args], { cwd, env: { ...env, ...resolved.env }, stdio: 'inherit', windowsHide: true });
+    const child = spawn(resolved.command, [...resolved.prefixArgs, ...args], { cwd, env: agentEnv(env, resolved), stdio: 'inherit', windowsHide: true });
     let interrupted = null;
     const onSignal = (signal) => {
       interrupted ??= signal;
@@ -123,7 +132,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
   // A POSIX run gets its own process group so aborting it can stop its
   // descendants too.
   const grouped = process.platform !== 'win32';
-  const options = { cwd, env: { ...env, ...resolved.env }, stdio: 'pipe', windowsHide: true, detached: grouped };
+  const options = { cwd, env: agentEnv(env, resolved), stdio: 'pipe', windowsHide: true, detached: grouped };
 
   return new Promise((resolve, reject) => {
     const child = resolved.shell

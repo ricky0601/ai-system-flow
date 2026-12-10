@@ -47,12 +47,15 @@ function isFullyQualified(dir, platform) {
  */
 export function resolveOnPath({ platform = process.platform, env = process.env, projectRoot, realpath = realpathOrSelf, candidate }) {
   const p = platform === 'win32' ? path.win32 : path.posix;
-  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH');
+  // POSIX programs read only PATH; Windows matches the name in any case. The
+  // process runner replaces every spelling with the one checked here.
+  const pathKey = platform === 'win32' ? Object.keys(env).find((key) => key.toUpperCase() === 'PATH') : 'PATH';
   const entries = String((pathKey && env[pathKey]) ?? '').split(platform === 'win32' ? ';' : ':');
   const roots = projectRoot ? [...new Set([p.resolve(projectRoot), p.resolve(realpath(projectRoot))])] : [];
   const contains = (root, file) => {
     const rel = p.relative(root, file);
-    return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
+    // A folder named like "..tools" is inside; only a ".." component leads out.
+    return rel === '' || !(rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel));
   };
   const inside = (file) => roots.some((root) => contains(root, p.resolve(file)) || contains(root, p.resolve(realpath(file))));
 
