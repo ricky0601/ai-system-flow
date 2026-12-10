@@ -73,12 +73,11 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
-          node-version: '24'
+          # Exact, as this job can publish: Node 24.24.0 bundles npm 11.21.3, and
+          # trusted publishing needs npm 11.5.1 or later. Bump it by hand.
+          node-version: '24.24.0'
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
-      # Trusted publishing needs npm 11.5.1 or later. Pinned, since this job can
-      # publish; Dependabot does not update it, so bump it by hand.
-      - run: npm install -g npm@11.21.3
       - name: Check that the tag matches package.json
         run: |
           version="v$(node -p "require('./package.json').version")"
