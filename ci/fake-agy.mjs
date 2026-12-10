@@ -96,6 +96,13 @@ if (args.length === 1 && args[0] === '--version') {
     });
     if (login === 'exit-error') process.exitCode = 1;
   }
+} else if (args.includes('--login')) {
+  // The interactive sign-in is attached to the terminal: it prints nothing here.
+  if (args.length !== 2 || args[0] !== 'acp' || args[1] !== '--login') refuse('sign-in must be exactly acp --login');
+  else if (!emptyFolder()) refuse('sign-in outside an empty folder');
+  else if (leakedEnv()) refuse(`sign-in with ${leakedEnv()} set`);
+  else if (process.env.FAKE_AGY_LOGIN === 'fail') process.exitCode = 1;
+  else if (signInFile) writeFileSync(signInFile, 'signed in');
 } else if (value('--input-format') !== 'stream-json' || value('--output-format') !== 'stream-json') {
   process.exitCode = 99;
 } else if (!signedIn()) {

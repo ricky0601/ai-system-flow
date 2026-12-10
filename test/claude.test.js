@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  CLAUDE_SIGN_IN, claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, requireClaudeSubscription,
+  CLAUDE_SIGN_IN, claudeArgs, claudeEnv, createClaudeRunner, getClaudeLoginStatus, inspectClaudeEvent, loginClaude, requireClaudeSubscription,
   resolveClaudeCommand, usageFromClaudeResult,
 } from '../src/agents/claude.js';
 import { tempDir } from './helpers.js';
@@ -129,6 +129,14 @@ test('accepts only a Claude subscription login from a successful status command'
   await withEnv({ FAKE_CLAUDE_LOGIN: 'none' }, () => assert.rejects(requireClaudeSubscription({ command }), namesSignIn(/not logged in/)))();
 });
 
+test('signs in with claude auth login --claudeai from an empty folder and names both ways to sign in', async () => {
+  // The fake succeeds only for exactly "auth login --claudeai", from an empty folder.
+  await loginClaude({ command });
+  await withEnv({ FAKE_CLAUDE_LOGIN: 'fail' }, () => assert.rejects(loginClaude({ command }), /^AgentError: Claude Code sign-in did not complete\.$/))();
+  await assert.rejects(loginClaude({ command: { command: 'claude.cmd', prefixArgs: [], shell: null } }), /claude\.cmd wrapper/);
+  assert.equal(CLAUDE_SIGN_IN, 'Sign in with your Claude account with "ai-system-flow agent login" or "claude auth login --claudeai".');
+});
+
 test('a missing Claude Code names the sign-in command', async () => {
   const original = process.env.PATH;
   process.env.PATH = await tempDir();
@@ -166,7 +174,7 @@ test('fails closed on hooks, extra tools, tool calls, API keys, unreadable outpu
     ['apikey', /API key/],
     ['bareinit', /did not report its tools/],
     ['garbage', /not a stream-json event/],
-    ['auth', /Claude Code authentication failed\. Sign in with your Claude account with "claude auth login --claudeai"\.$/],
+    ['auth', /Claude Code authentication failed\. Sign in with your Claude account with "ai-system-flow agent login" or "claude auth login --claudeai"\.$/],
     ['credits', /The model "sonnet" needs usage credits on your Claude plan/],
   ]) {
     await withEnv({ FAKE_CLAUDE_MODE: mode }, () => assert.rejects(run({ prompt: 'x', schema: {} }), pattern, mode))();

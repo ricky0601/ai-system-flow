@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { AgentError, runAgentProcess } from './process.js';
+import { AgentError, inEmptyFolder, runAgentProcess, runAttachedProcess } from './process.js';
 
 const COMMAND = 'claude';
 const LABEL = 'Claude Code';
@@ -28,8 +28,8 @@ const OTHER_EVENTS = new Set(['system', 'rate_limit_event', 'result']);
 // session, so any other subtype stops the run.
 const SYSTEM_SUBTYPES = new Set(['init', 'status', 'api_retry', 'compact_boundary', 'informational', 'notification', 'thinking_tokens', 'turn_duration']);
 const succeeded = (result) => result?.subtype === 'success' && result.is_error === false;
-// Sign-in is left to Claude Code itself; every message that needs it names the command.
-export const CLAUDE_SIGN_IN = 'Sign in with your Claude account with "claude auth login --claudeai".';
+// Every message that needs a sign-in names both ways to start it.
+export const CLAUDE_SIGN_IN = 'Sign in with your Claude account with "ai-system-flow agent login" or "claude auth login --claudeai".';
 const NOT_INSTALLED = `Claude Code was not found. Install it from https://code.claude.com. ${CLAUDE_SIGN_IN}`;
 const SHIM_ONLY = 'Claude Code was found only as a claude.cmd wrapper, which cannot be started safely with JSON arguments. Install Claude Code with the native installer from https://code.claude.com or with npm.';
 
@@ -198,6 +198,12 @@ export async function requireClaudeSubscription({ command } = {}) {
   }
 }
 
+/** Runs Claude Code's own sign-in in an empty folder, attached to the terminal. */
+export async function loginClaude({ command } = {}) {
+  const code = await inEmptyFolder((cwd) => runClaude(['auth', 'login', '--claudeai'], { command, cwd, attached: true }));
+  if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete.`);
+}
+
 /** command overrides the resolved CLI, for tests. */
 export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = 'sonnet' } = {}) {
   return async function runAgent({ prompt, schema, onStop, stopped }) {
@@ -260,9 +266,9 @@ function describeFailure(lastError, stderr, subtype, model) {
   return `${LABEL} exited with an error${message ? `: ${message}` : '.'}`;
 }
 
-function runClaude(args, { command, ...options } = {}) {
+function runClaude(args, { command, attached = false, ...options } = {}) {
   const env = claudeEnv();
   const resolved = command ?? resolveClaudeCommand({ env });
   if (resolved && resolved.shell !== false) return Promise.reject(new AgentError(SHIM_ONLY));
-  return runAgentProcess({ resolved, args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
+  return (attached ? runAttachedProcess : runAgentProcess)({ resolved, args, env, label: LABEL, notInstalled: NOT_INSTALLED, ...options });
 }

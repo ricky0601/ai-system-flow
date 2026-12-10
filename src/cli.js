@@ -14,9 +14,11 @@ export const HELP = `Usage: ai-system-flow <command> [options]
 Commands:
   init           Create ${CONFIG_FILE} in the current folder
   agent status   Show the login status of the agent set in ${CONFIG_FILE} (Codex if there is none)
+  agent login    Start the agent's own sign-in, if agent status says it is needed
   start          Analyze the project with your agent and open the web view
 
 Options:
+  agent login --device-auth   Sign in with a device code (Codex only; remote or headless machines)
   start --reuse               Show the last saved analysis without re-analyzing
   start --fresh               Re-analyze every file instead of reusing cached results
   start --no-open             Do not open the browser automatically
@@ -28,6 +30,7 @@ class UsageError extends Error {}
 const COMMANDS = {
   init: { flags: [], run: init },
   'agent status': { flags: [], run: agentStatus },
+  'agent login': { flags: ['--device-auth'], run: agentLogin },
   start: { flags: ['--reuse', '--fresh', '--no-open'], run: start },
 };
 
@@ -65,7 +68,7 @@ async function init({ cwd, out }) {
   out(`Created ${CONFIG_FILE}.`);
   out('Next steps:');
   out('  1. Edit "include" and "exclude" to choose which folders are read.');
-  out('  2. Set "agent" to "codex", "claude", or "antigravity", and sign in with that agent\'s CLI. "ai-system-flow agent status" checks the sign-in.');
+  out('  2. Set "agent" to "codex", "claude", or "antigravity", and run "ai-system-flow agent status". If it is not signed in, "ai-system-flow agent login" starts the agent\'s own sign-in.');
   out('  3. Run "ai-system-flow start".');
   out(`Tip: add ${OUTPUT_DIR}/ to .gitignore.`);
   return 0;
@@ -83,6 +86,24 @@ async function selectedAgent(cwd) {
 
 async function agentStatus({ cwd, out }) {
   const { ready, message } = await (await selectedAgent(cwd)).getLoginStatus();
+  out(message);
+  return ready ? 0 : 1;
+}
+
+/**
+ * Starts the agent's own sign-in, unless it is already signed in with the
+ * required account: agy, for one, starts a new sign-in every time.
+ */
+async function agentLogin({ cwd, flags, out }) {
+  const agent = await selectedAgent(cwd);
+  if (flags.has('--device-auth') && !agent.supportsDeviceAuth) throw new UsageError(`"--device-auth" is not available for ${agent.label}.`);
+  const before = await agent.getLoginStatus();
+  if (before.ready) {
+    out(before.message);
+    return 0;
+  }
+  await agent.login({ deviceAuth: flags.has('--device-auth') });
+  const { ready, message } = await agent.getLoginStatus();
   out(message);
   return ready ? 0 : 1;
 }

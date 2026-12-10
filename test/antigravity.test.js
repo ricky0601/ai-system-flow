@@ -9,8 +9,8 @@ import { AGENTS } from '../src/agents/index.js';
 import { AgentInterruptedError } from '../src/agents/process.js';
 import { EXTRACTION_SCHEMA } from '../src/schemas.js';
 import {
-  ANTIGRAVITY_SIGN_IN, antigravityArgs, antigravityEnv, antigravityInput, antigravitySignIn, createAntigravityRunner, getAntigravityLoginStatus,
-  inspectAntigravityEvent, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, untestedAntigravityVersion, usageFromAntigravityResult,
+  ANTIGRAVITY_SIGN_IN, antigravityArgs, antigravityEnv, antigravityInput, createAntigravityRunner, getAntigravityLoginStatus,
+  inspectAntigravityEvent, loginAntigravity, requireAntigravityLogin, resolveAntigravityCommand, SESSION_SETTINGS, untestedAntigravityVersion, usageFromAntigravityResult,
 } from '../src/agents/antigravity.js';
 import { tempDir } from './helpers.js';
 
@@ -204,25 +204,22 @@ test('distinguishes an unverified quota response from sign-out', async () => {
   }
 });
 
-test('the login check reaches agy without API keys, cloud credentials, or a gateway', withEnv({ GEMINI_API_KEY: 'k', AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
-  // The fake refuses the launch when one of these arrives.
+test('sign-in and the login check reach agy without API keys, cloud credentials, or a gateway', withEnv({ GEMINI_API_KEY: 'k', AGY_ADC_AUTH: 'true', GOOGLE_APPLICATION_CREDENTIALS: '/adc.json', AGY_LLM_GATEWAY_URL: 'u' }, async () => {
+  // The fake refuses either launch when one of these arrives.
   assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
+  await loginAntigravity({ command });
 }));
 
-test('names the sign-in command in the form each platform\'s shells accept, from an empty folder and a clean shell', () => {
-  // ci/windows-smoke.mjs runs the Windows lines through each shell and checks what agy receives.
-  const intro = 'From an empty folder outside the project, in a shell where none of GEMINI_API_KEY, AGY_ADC_AUTH, GOOGLE_*, AGY_LLM_GATEWAY_* is set, run:';
-  const outro = 'Sign in with a personal Google account, not a Google Cloud project, then type /exit.';
-  assert.equal(antigravitySignIn('darwin'), [intro, `  agy --settings '{"modelProvider":""}'`, outro].join('\n'));
-  assert.equal(antigravitySignIn('win32'), [
-    intro,
-    '  Command Prompt:',
-    '    agy --settings "{\\"modelProvider\\":\\"\\"}"',
-    '  PowerShell:',
-    `    & { $PSNativeCommandArgumentPassing = 'Legacy'; agy --settings '{\\"modelProvider\\":\\"\\"}' }`,
-    outro,
-  ].join('\n'));
-  assert.equal(ANTIGRAVITY_SIGN_IN, antigravitySignIn(process.platform));
+test('signs in with agy acp --login from an empty folder and names both ways to sign in', async () => {
+  // The fake signs in only for exactly "acp --login", from an empty folder.
+  const signInFile = path.join(await tempDir(), 'signed-in');
+  await withEnv({ FAKE_AGY_SIGN_IN_FILE: signInFile }, async () => {
+    assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: false, method: null });
+    await loginAntigravity({ command });
+    assert.deepEqual(await getAntigravityLoginStatus({ command }), { loggedIn: true, method: 'google' });
+  })();
+  await withEnv({ FAKE_AGY_LOGIN: 'fail' }, () => assert.rejects(loginAntigravity({ command }), /^AgentError: Antigravity CLI sign-in did not complete.$/))();
+  assert.equal(ANTIGRAVITY_SIGN_IN, 'Sign in with a personal Google account, not a Google Cloud project, with "ai-system-flow agent login" or "agy acp --login".');
 });
 
 test('a missing agy names the sign-in command', async () => {

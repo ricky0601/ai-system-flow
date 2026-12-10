@@ -3,7 +3,8 @@ import { existsSync, writeFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 if (args[0] === 'login') {
-  // Only the status check is supported; sign-in is left to the user.
+  // Only the status check and the device-code sign-in are supported.
+  if (args.length === 2 && args[1] === '--device-auth') process.exit(0);
   if (args.length !== 2 || args[1] !== 'status') process.exit(99);
   console.log('Logged in using ChatGPT');
   process.exit(0);

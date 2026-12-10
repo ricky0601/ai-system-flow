@@ -1,6 +1,6 @@
-import { ANTIGRAVITY_SIGN_IN, createAntigravityRunner, getAntigravityLoginStatus, requireAntigravityLogin } from './antigravity.js';
-import { CLAUDE_SIGN_IN, createClaudeRunner, getClaudeLoginStatus, requireClaudeSubscription } from './claude.js';
-import { CODEX_SIGN_IN, createCodexRunner, getCodexLoginStatus, requireChatGptLogin } from './codex.js';
+import { ANTIGRAVITY_SIGN_IN, createAntigravityRunner, getAntigravityLoginStatus, loginAntigravity, requireAntigravityLogin } from './antigravity.js';
+import { CLAUDE_SIGN_IN, createClaudeRunner, getClaudeLoginStatus, loginClaude, requireClaudeSubscription } from './claude.js';
+import { CODEX_SIGN_IN, createCodexRunner, getCodexLoginStatus, loginCodex, requireChatGptLogin } from './codex.js';
 
 export const DEFAULT_AGENT = 'codex';
 
@@ -20,6 +20,8 @@ function loginStatus(getStatus, { label, method, account, signIn }) {
 export const AGENTS = Object.freeze({
   codex: Object.freeze({
     label: 'Codex',
+    supportsDeviceAuth: true,
+    login: loginCodex,
     requireLogin: requireChatGptLogin,
     createRunner: createCodexRunner,
     dataNotice: 'Sending the file contents to Codex with your ChatGPT account. Codex processes them in the cloud.',
@@ -30,6 +32,8 @@ export const AGENTS = Object.freeze({
     // Used when "model" is null. Sonnet is included in every Claude plan; the
     // account's own default can be a model that needs usage credits.
     defaultModel: 'sonnet',
+    supportsDeviceAuth: false,
+    login: loginClaude,
     requireLogin: requireClaudeSubscription,
     createRunner: createClaudeRunner,
     dataNotice: 'Sending the file contents to Claude Code with your Claude subscription. Anthropic processes them in the cloud.',
@@ -37,6 +41,8 @@ export const AGENTS = Object.freeze({
   }),
   antigravity: Object.freeze({
     label: 'Antigravity CLI',
+    supportsDeviceAuth: false,
+    login: loginAntigravity,
     requireLogin: requireAntigravityLogin,
     createRunner: createAntigravityRunner,
     dataNotice: 'Sending the file contents to Antigravity CLI with your Google account. Google processes them in the cloud.',
