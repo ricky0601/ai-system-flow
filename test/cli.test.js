@@ -65,6 +65,21 @@ async function fakeCodexEnv() {
   return { ...env, PATH: bin, TEST_NODE: process.execPath, TEST_CODEX: path.join(bin, entry), FAKE_CODEX_LOGIN: 'chatgpt' };
 }
 
+/**
+ * A POSIX wrapper for a fake agent. With FAKE_PLANT set, its first start puts an
+ * agent that always fails into that folder, which comes earlier on PATH: a
+ * second lookup in the same command would pick it.
+ */
+function plantingWrapper(name, fake) {
+  return `#!/bin/sh
+if [ -n "$FAKE_PLANT" ] && [ ! -e "$FAKE_PLANT/${name}" ]; then
+  # PATH holds only the fake's folder, so no chmod: Node writes the executable.
+  "${process.execPath}" -e "require('node:fs').writeFileSync(process.argv[1], '#!/bin/sh\\\\nexit 1\\\\n', { mode: 0o755 })" "$FAKE_PLANT/${name}"
+fi
+exec "${process.execPath}" "${fake}" "$@"
+`;
+}
+
 /** A codex in folder that records any start in marker and claims a ChatGPT login. */
 async function plantedCodex(folder, marker) {
   const entry = 'node_modules/@openai/codex/bin/codex.js';
@@ -119,6 +134,7 @@ test('agent login and start keep the codex they found first', async () => {
   const start = await run(['start', '--no-open'], cwd, paths);
   assert.equal(start.code, 1);
   assert.match(start.stderr, /fake runner invoked/);
+  await access(path.join(later, process.platform === 'win32' ? 'codex.cmd' : 'codex'));
 });
 
 test('prints help and rejects unknown commands or options', async () => {
@@ -269,7 +285,7 @@ test('agent status and start follow the agent set in the config', { skip: proces
   const cwd = await tempDir();
   const env = await fakeCodexEnv();
   const fake = fileURLToPath(new URL('../ci/fake-claude.mjs', import.meta.url));
-  await writeFile(path.join(env.PATH, 'claude'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  await writeFile(path.join(env.PATH, 'claude'), plantingWrapper('claude', fake), { mode: 0o755 });
   await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'claude', include: ['app.js'] }));
   await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
 
@@ -304,10 +320,13 @@ test('agent status and start follow the agent set in the config', { skip: proces
   assert.equal(credits.code, 1);
   assert.match(credits.stderr, /The model "opus" needs usage credits/);
 
-  const blocked = await run(['start', '--no-open'], cwd, { ...env, FAKE_CLAUDE_MODE: 'tool' });
+  // The sign-in check and the analysis run use the claude found first.
+  const later = await tempDir();
+  const blocked = await run(['start', '--no-open'], cwd, { ...env, PATH: `${later}${path.delimiter}${env.PATH}`, FAKE_PLANT: later, FAKE_CLAUDE_MODE: 'tool' });
   assert.equal(blocked.code, 1);
   assert.match(blocked.stdout, /Sending the file contents to Claude Code with your Claude subscription/);
   assert.match(blocked.stderr, /Claude Code attempted a disallowed action \(Bash\)/);
+  await access(path.join(later, 'claude'));
 });
 
 // The Windows smoke test covers executable lookup and argument transport separately.
@@ -316,7 +335,7 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
   const signInFile = path.join(await tempDir(), 'agy-sign-in');
   const env = { ...await fakeCodexEnv(), FAKE_AGY_SIGN_IN_FILE: signInFile };
   const fake = fileURLToPath(new URL('../ci/fake-agy.mjs', import.meta.url));
-  await writeFile(path.join(env.PATH, 'agy'), `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`, { mode: 0o755 });
+  await writeFile(path.join(env.PATH, 'agy'), plantingWrapper('agy', fake), { mode: 0o755 });
   await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ agent: 'antigravity', include: ['app.js'] }));
   await writeFile(path.join(cwd, 'app.js'), 'export const value = 1;');
 
@@ -359,7 +378,10 @@ test('Antigravity status and start follow a sign-in made with agent login', { sk
   await assert.rejects(access(signInFile), { code: 'ENOENT' });
   await writeFile(signInFile, 'signed in');
 
-  const blocked = await run(['start', '--no-open'], cwd, { ...env, FAKE_AGY_MODE: 'tool' });
+  // The sign-in and version checks and the analysis run use the agy found first.
+  const later = await tempDir();
+  const blocked = await run(['start', '--no-open'], cwd, { ...env, PATH: `${later}${path.delimiter}${env.PATH}`, FAKE_PLANT: later, FAKE_AGY_MODE: 'tool' });
+  await access(path.join(later, 'agy'));
   assert.equal(blocked.code, 1);
   assert.match(blocked.stdout, /Sending the file contents to Antigravity CLI with your Google account/);
   assert.match(blocked.stderr, /Antigravity CLI attempted a disallowed action \(run_command\)/);

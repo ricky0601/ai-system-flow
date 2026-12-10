@@ -151,7 +151,7 @@ test('on Windows, runs only an agy.exe file from a fully qualified PATH folder',
   assert.deepEqual(probed, ['C:\\other\\agy.exe', 'C:\\agy\\agy.exe'], 'relative and drive-rooted entries are never probed');
 });
 
-test('an inaccessible PATH folder does not mask a later agy', { skip: process.platform === 'win32' && 'needs POSIX file modes' }, async () => {
+test('an inaccessible PATH folder does not mask a later agy', { skip: (process.platform === 'win32' && 'needs POSIX file modes') || (process.getuid?.() === 0 && 'root ignores file modes') }, async () => {
   const locked = await tempDir();
   const open = await tempDir();
   await mkdir(path.join(locked, 'inner'));
