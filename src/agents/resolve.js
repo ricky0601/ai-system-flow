@@ -63,11 +63,24 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
   };
   const inside = (file) => roots.some((root) => contains(root, p.resolve(file)) || contains(root, p.resolve(realpath(file))));
   const same = platform === 'win32' ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
+  // The node_modules/.bin of the project and of every folder above it, also
+  // by where they point, for a PATH entry that links to one of them.
+  const ancestorBins = [];
+  for (const root of roots) {
+    for (let folder = root; ; folder = p.dirname(folder)) {
+      const bin = p.join(folder, 'node_modules', '.bin');
+      ancestorBins.push(bin, p.resolve(realpath(bin)));
+      if (p.dirname(folder) === folder) break;
+    }
+  }
   // A node_modules/.bin whose package folder is the project or one above it.
   const aboveBin = (dir) => [p.resolve(dir), p.resolve(realpath(dir))].some((bin) => {
     const modules = p.dirname(bin);
+    if (ancestorBins.some((known) => same(known, bin))) return true;
     return same(p.basename(bin), '.bin') && same(p.basename(modules), 'node_modules') && roots.some((root) => contains(p.dirname(modules), root));
   });
+  // A candidate file in such a folder, by its path or by where it links.
+  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file))) || aboveBin(p.dirname(p.resolve(realpath(file))));
   const skipped = (dir) => inside(dir) || aboveBin(dir);
 
   const dirs = [];
@@ -89,7 +102,7 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
       blocked ??= found.files.find(inside) ?? found.files[0];
       continue;
     }
-    if (aboveBin(dir)) {
+    if (aboveBin(dir) || found.files.some(aboveFile)) {
       above ??= found.files[0];
       continue;
     }
