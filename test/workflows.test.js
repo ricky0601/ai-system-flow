@@ -155,6 +155,89 @@ test('the release-toolchain check runs exactly its checks after setup, read-only
   ]);
 });
 
+/**
+ * Evaluates a "${{ ... }}" value with the given github context. Only the
+ * subset test.yml uses is accepted: github.* properties (null when missing,
+ * as on GitHub), string and number literals, fromJSON, format, ==, !, &&, ||,
+ * and parentheses. Anything else fails the test.
+ */
+function evaluate(value, github) {
+  const match = /^\$\{\{ (.+) \}\}$/.exec(value);
+  assert.ok(match, `not an expression: ${value}`);
+  const source = match[1];
+  const rest = source.replace(/'(?:[^']|'')*'/g, '').replace(/\bgithub(?:\.[\w-]+)+/g, '').replace(/\b(?:fromJSON|format)\(/g, '(');
+  assert.match(rest, /^(?:[\s(),!]|\d+|==|&&|\|\|)*$/, `unsupported expression: ${source}`);
+  const js = source
+    .replace(/'((?:[^']|'')*)'/g, (_, text) => JSON.stringify(text.replace(/''/g, "'")))
+    .replace(/\bgithub((?:\.[\w-]+)+)/g, (_, props) => `get(${JSON.stringify(props.slice(1).split('.'))})`)
+    .replace(/ == /g, ' === ');
+  const get = (props) => props.reduce((object, prop) => object?.[prop] ?? null, github);
+  const format = (text, ...args) => text.replace(/\{(\d+)\}/g, (_, i) => String(args[i]));
+  return new Function('get', 'fromJSON', 'format', `return (${js});`)(get, JSON.parse, format);
+}
+
+const EVENTS = {
+  draft: { event_name: 'pull_request', run_id: 7, event: { pull_request: { number: 24, draft: true } } },
+  ready: { event_name: 'pull_request', run_id: 8, event: { pull_request: { number: 24, draft: false } } },
+  push: { event_name: 'push', run_id: 9, event: {} },
+  manual: { event_name: 'workflow_dispatch', run_id: 10, event: {} },
+};
+
+/** The raw lines of one job in test.yml, up to the next job. */
+function jobLines(lines, name) {
+  const start = lines.indexOf(`  ${name}:`);
+  assert.notEqual(start, -1, `job ${name}`);
+  const end = lines.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) <= 2);
+  return lines.slice(start + 1, end === -1 ? undefined : end);
+}
+
+test('pull requests run again when marked ready, and a new push cancels only the run for the previous head', () => {
+  const lines = readWorkflow('test.yml');
+  assert.deepEqual(topBlock(lines, 'on:'), [
+    'push:', 'branches: [main]',
+    'pull_request:', 'types: [opened, synchronize, reopened, ready_for_review]',
+    'workflow_dispatch:',
+  ]);
+  const concurrency = Object.fromEntries(topBlock(lines, 'concurrency:').map((line) => key(line, 'concurrency')));
+  assert.deepEqual(Object.keys(concurrency), ['group', 'cancel-in-progress']);
+  const run = (github) => [evaluate(concurrency.group, github), evaluate(concurrency['cancel-in-progress'], github)];
+  assert.deepEqual(run(EVENTS.draft), ['test-pr-24', true]);
+  assert.deepEqual(run(EVENTS.ready), ['test-pr-24', true], 'draft and ready runs of one PR share a group');
+  assert.deepEqual(run(EVENTS.push), ['test-run-9', false], 'a push to main is never cancelled');
+  assert.deepEqual(run(EVENTS.manual), ['test-run-10', false], 'a manual run is never cancelled');
+});
+
+test('a draft pull request runs Windows on Node 20 and release-toolchain; everything else runs all jobs', () => {
+  const lines = readWorkflow('test.yml');
+  assert.deepEqual(topKeys(lines).filter((k) => k === 'jobs'), ['jobs']);
+  const jobs = lines.filter((line) => indentOf(line) === 2 && !isComment(line) && line.trim()).map((line) => line.trim());
+  assert.deepEqual(jobs.slice(-3), ['test:', 'windows-codex:', 'release-toolchain:'], 'the three jobs, and no other');
+  const job = jobLines(lines, 'test');
+  const start = job.indexOf('      matrix:');
+  assert.notEqual(start, -1, 'test has a matrix');
+  const end = job.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) <= 6);
+  const matrix = Object.fromEntries(job.slice(start + 1, end)
+    .filter((line) => line.trim() && !isComment(line))
+    .map((line) => {
+      assert.equal(indentOf(line), 8, `unsupported YAML in the test matrix: ${line.trim()}`);
+      return key(line, 'test matrix');
+    }));
+  assert.deepEqual(Object.keys(matrix), ['os', 'node'], 'the matrix has os and node only');
+  const jobsFor = (github) => evaluate(matrix.os, github).flatMap((os) => evaluate(matrix.node, github).map((node) => `${os}, ${node}`));
+  const codex = parseJob(lines, 'windows-codex');
+  assert.deepEqual(skippable(codex.keys), ['if']);
+  for (const step of codex.steps) assert.deepEqual(skippable(step), [], 'no windows-codex step has a condition');
+
+  assert.deepEqual(jobsFor(EVENTS.draft), ['windows-latest, 20']);
+  assert.equal(evaluate(codex.keys.if, EVENTS.draft), false, 'windows-codex waits until the PR is ready');
+  const all = ['ubuntu-latest, 20', 'ubuntu-latest, 22', 'windows-latest, 20', 'windows-latest, 22'];
+  for (const name of ['ready', 'push', 'manual']) {
+    assert.deepEqual(jobsFor(EVENTS[name]), all, name);
+    assert.equal(evaluate(codex.keys.if, EVENTS[name]), true, name);
+  }
+  // release-toolchain has no condition (checked above), so it runs for drafts too.
+});
+
 /** The script of the version check in release-draft, which must always run, in the default shell. */
 function versionCheckScript() {
   const job = parseJob(readWorkflow('publish.yaml'), 'release-draft');
