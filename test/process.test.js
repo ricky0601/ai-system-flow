@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ChildProcess, spawnSync } from 'node:child_process';
+import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -110,6 +110,87 @@ test('a stopped POSIX agent does not wait forever for a descendant that left its
   } finally {
     for (const pid of Object.values(pids ?? {})) {
       if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+    }
+  }
+});
+
+// Stands in for ai-system-flow: two agent runs at once, as an analysis does.
+// Each agent starts a descendant in its group, reports both pids, and ends
+// after about a second of its own running time. The time limit is shorter
+// than the suspension the test makes. Suspending the test runner itself is
+// not possible, hence a separate process.
+const suspendAgent = `
+  const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], { stdio: 'ignore' });
+  process.stdout.write(JSON.stringify({ agent: process.pid, worker: worker.pid }) + '\\n');
+  let ticks = 0;
+  const tick = setInterval(() => {
+    if (++ticks < 20) return;
+    clearInterval(tick);
+    process.exit(0);
+  }, 50);
+`;
+const suspendCli = `
+  const { runAgentProcess } = await import(${JSON.stringify(new URL('../src/agents/process.js', import.meta.url).href)});
+  const pids = [];
+  const run = () => runAgentProcess({
+    resolved: { command: process.execPath, prefixArgs: [], shell: false },
+    args: ['-e', ${JSON.stringify(suspendAgent)}],
+    label: 'Test agent',
+    timeoutMs: 1500,
+    onLine(line) {
+      pids.push(JSON.parse(line));
+      if (pids.length === 2) process.stdout.write(JSON.stringify({ pids }) + '\\n');
+    },
+  });
+  const results = await Promise.allSettled([run(), run()]);
+  const listeners = ['SIGTSTP', 'SIGCONT'].map((signal) => process.listenerCount(signal));
+  process.stdout.write(JSON.stringify({ results: results.map((r) => r.status === 'fulfilled' ? r.value.code : r.reason.message), listeners }) + '\\n');
+`;
+
+/** The ps state letter of a process: T when stopped, '' when gone. */
+function stateOf(pid) {
+  const status = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  if (status.error) throw status.error;
+  return status.stdout.trim().slice(0, 1);
+}
+async function until(condition, what) {
+  for (let i = 0; i < 100 && !condition(); i += 1) await delay(20);
+  assert.ok(condition(), what);
+}
+
+test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg continues them', { ...posixOnly, timeout: 20_000 }, async () => {
+  const cli = spawn(process.execPath, ['--input-type=module', '-e', suspendCli], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const lines = [];
+  let buffer = '';
+  cli.stdout.setEncoding('utf8').on('data', (chunk) => {
+    buffer += chunk;
+    let newline;
+    while ((newline = buffer.indexOf('\n')) >= 0) {
+      lines.push(JSON.parse(buffer.slice(0, newline)));
+      buffer = buffer.slice(newline + 1);
+    }
+  });
+  const exited = new Promise((resolve) => cli.on('close', resolve));
+  let all = [];
+  try {
+    await until(() => lines[0]?.pids, 'both agents started');
+    all = lines[0].pids.flatMap(({ agent, worker }) => [agent, worker]);
+
+    // What the terminal sends on Ctrl+Z.
+    cli.kill('SIGTSTP');
+    await until(() => [cli.pid, ...all].every((pid) => stateOf(pid) === 'T'), 'ai-system-flow, both agents, and their descendants are stopped');
+    // Longer than the 1.5 s time limit: suspended time must not count.
+    await delay(2000);
+    assert.ok(all.every((pid) => stateOf(pid) === 'T'), 'the agents stay stopped');
+
+    // What the shell sends on fg.
+    cli.kill('SIGCONT');
+    await exited;
+    assert.deepEqual(lines[1], { results: [0, 0], listeners: [0, 0] }, 'both runs finished normally and released the handlers');
+  } finally {
+    if (cli.exitCode === null) cli.kill('SIGKILL');
+    for (const pid of all) {
+      if (stateOf(pid)) process.kill(pid, 'SIGKILL');
     }
   }
 });
