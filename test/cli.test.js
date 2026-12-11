@@ -13,7 +13,8 @@ import { ANALYSIS_VERSION } from '../src/analyze.js';
 import { tempDir, writeTree } from './helpers.js';
 
 const BIN = fileURLToPath(new URL('../bin/ai-system-flow.js', import.meta.url));
-const run = (args, cwd, env) => promisify(execFile)(process.execPath, [BIN, ...args], { cwd, env }).then(
+// No version check: stdout is a pipe here, and the opt-out makes that explicit.
+const run = (args, cwd, env = process.env) => promisify(execFile)(process.execPath, [BIN, ...args], { cwd, env: { ...env, NO_UPDATE_NOTIFIER: '1' } }).then(
   (result) => ({ code: 0, ...result }),
   (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
 );
