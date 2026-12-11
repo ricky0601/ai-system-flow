@@ -217,10 +217,6 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       if (!listening) return;
       listening = false;
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
-      // After fg, the run can end before the SIGCONT handler runs (its close
-      // event comes first); descendants left in its group must not stay stopped.
-      if (groupStopped) signalGroup('SIGCONT');
-      groupStopped = false;
       unfollowSuspend(run);
     };
 
@@ -230,7 +226,14 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       clearTimeout(timer);
       // A further signal now ends ai-system-flow itself.
       release();
-      if (!error) return resolve(value);
+      if (!error) {
+        // After fg, a run can end before the SIGCONT handler runs (its close
+        // event comes first): descendants left in its group must not stay
+        // stopped. A failed run's group is killed below, stopped or not.
+        if (groupStopped) signalGroup('SIGCONT');
+        groupStopped = false;
+        return resolve(value);
+      }
       onStop?.(error);
       if (grouped && child.pid !== undefined) {
         // A descendant can retain the group even after the agent exits. Stop
