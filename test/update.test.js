@@ -83,13 +83,34 @@ test('ignores every failure and follows no redirect', async () => {
   assert.equal(await check((await serve(answer(503, { version: '9.0.0' }))).url), null, 'HTTP error');
   assert.equal(await check((await serve(answer(200, '{"version":'))).url), null, 'invalid JSON');
   assert.equal(await check((await serve(answer(200, { version: '9.0.0', pad: 'x'.repeat(2 * 1024 * 1024) }))).url), null, 'too large');
-  const port = await new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = server.address();
-      server.close(() => resolve(free));
-    });
-  });
-  assert.equal(await check(`http://127.0.0.1:${port}/`), null, 'connection refused');
+  // A server that accepts and drops the connection, held open so no other
+  // process can take its port.
+  const dropping = net.createServer((socket) => socket.destroy());
+  await new Promise((resolve) => dropping.listen(0, '127.0.0.1', resolve));
+  after(() => new Promise((resolve) => dropping.close(resolve)));
+  assert.equal(await check(`http://127.0.0.1:${dropping.address().port}/`), null, 'connection dropped');
+});
+
+// A deadline far beyond the test's own timeout: these must settle without it.
+test('settles at once, without waiting for the time limit, when the answer fails part-way', { timeout: 10000 }, async () => {
+  const cutOff = (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{"version":');
+    setTimeout(() => res.socket.destroy(), 20);
+  };
+  const endless = (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write(`{"version":"9.0.0","pad":"${'x'.repeat(2 * 1024 * 1024)}`);
+  };
+  const errorBody = (req, res) => {
+    res.writeHead(503);
+    res.write('unavailable');
+  };
+  for (const handler of [cutOff, endless, errorBody]) {
+    const { url, sockets } = await serve(handler);
+    assert.equal(await check(url, { timeoutMs: 60000 }), null, handler.name);
+    assert.ok(await until(() => sockets.opened === 1 && sockets.closed === 1), `${handler.name}: the connection is closed`);
+  }
 });
 
 test('gives up after the time limit, before or during the answer, and closes the connection', async () => {
@@ -98,15 +119,16 @@ test('gives up after the time limit, before or during the answer, and closes the
     res.writeHead(200, { 'content-type': 'application/json' });
     res.write('{"version":');
   };
-  const errorBody = (req, res) => {
-    res.writeHead(503);
-    res.write('unavailable');
-  };
-  for (const handler of [before, during, errorBody]) {
+  for (const handler of [before, during]) {
     const { url, sockets } = await serve(handler);
-    const started = Date.now();
-    assert.equal(await check(url, { timeoutMs: 50 }), null);
-    assert.ok(Date.now() - started < 1000);
+    let answered = false;
+    // The deadline is long enough for a local answer to start arriving.
+    const request = (target, options, callback) => http.request(target, options, (res) => {
+      answered = true;
+      callback(res);
+    });
+    assert.equal(await check(url, { request, timeoutMs: 300 }), null);
+    assert.equal(answered, handler === during, 'the deadline came in the intended phase');
     assert.ok(await until(() => sockets.opened === 1 && sockets.closed === 1), 'the connection is closed');
   }
 
@@ -127,37 +149,66 @@ test('a stalled registry does not keep the process alive after the time limit', 
     const { checkForUpdate } = await import(${UPDATE_MODULE});
     console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url: ${JSON.stringify(url)}, timeoutMs: 300 })));
   `;
-  const started = Date.now();
+  // The stalled server never answers: only the time limit lets the child exit
+  // before runChild's watchdog kills it.
   const { stdout } = await runChild(script);
   assert.equal(stdout.trim(), 'null');
-  assert.ok(Date.now() - started < 2500, `exited after ${Date.now() - started} ms`);
 });
 
-test('never uses a proxy, even when Node is told to read proxy variables', async (t) => {
-  const { url, sockets } = await serve(answer(200, { version: '9.0.0' }));
-  let proxied = 0;
-  const proxy = await serve((req, res) => {
-    proxied += 1;
-    answer(200, { version: '8.0.0' })(req, res);
-  });
-  const proxyUrl = new URL(proxy.url).origin;
-  // The first request uses Node's default agent and shows whether this Node
-  // reads proxy variables at all.
+test('an early answer cancels the time limit, so the process exits at once', async () => {
+  const { url } = await serve(answer(200, { version: '9.0.0' }));
   const script = `
     import http from 'node:http';
     const { checkForUpdate } = await import(${UPDATE_MODULE});
-    await new Promise((resolve, reject) => http.get(${JSON.stringify(url)}, (res) => res.resume().on('end', resolve)).on('error', reject));
-    console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url: ${JSON.stringify(url)} })));
+    console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url: ${JSON.stringify(url)}, timeoutMs: 60000 })));
+  `;
+  // A timer left running would hold the child past runChild's watchdog.
+  assert.equal((await runChild(script)).stdout.trim(), '"9.0.0"');
+});
+
+test('never uses a proxy, even when Node is told to read proxy variables', async (t) => {
+  // The check's own https.request, so the transport used against npm. The
+  // target speaks no TLS: only the connection it sees matters.
+  let reached = 0;
+  const target = net.createServer((socket) => {
+    reached += 1;
+    socket.destroy();
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  after(() => new Promise((resolve) => target.close(resolve)));
+  const url = `https://127.0.0.1:${target.address().port}/ai-system-flow/latest`;
+  let proxied = 0;
+  const proxy = http.createServer((req, res) => {
+    proxied += 1;
+    res.destroy();
+  });
+  proxy.on('connect', (req, socket) => {
+    proxied += 1;
+    socket.destroy();
+  });
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  after(() => {
+    proxy.closeAllConnections();
+    return new Promise((resolve) => proxy.close(resolve));
+  });
+  const proxyUrl = `http://127.0.0.1:${proxy.address().port}`;
+  // The first request uses Node's default agent and shows whether this Node
+  // reads proxy variables at all.
+  const script = `
+    import https from 'node:https';
+    const { checkForUpdate } = await import(${UPDATE_MODULE});
+    await new Promise((resolve) => https.get(${JSON.stringify(url)}, (res) => res.resume().on('end', resolve)).on('error', resolve));
+    console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, url: ${JSON.stringify(url)} })));
   `;
   const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, http_proxy: proxyUrl, https_proxy: proxyUrl, NO_PROXY: '', no_proxy: '' };
   const { stdout } = await runChild(script, env);
+  assert.equal(stdout.trim(), 'null');
   if (proxied === 0) {
     t.skip('this Node does not read proxy variables');
     return;
   }
   assert.equal(proxied, 1, 'only the default-agent request went through the proxy');
-  assert.equal(stdout.trim(), '"9.0.0"', 'the check asked the registry directly');
-  assert.equal(sockets.opened, 1);
+  assert.equal(reached, 1, 'the check connected to the registry directly');
 });
 
 test('sends no request when turned off, in CI, or without a terminal', async () => {
@@ -219,17 +270,32 @@ test('start prints the notice last, also after an error; other commands do not c
     assert.equal(await main(['start', '--reuse', '--no-open'], { ...options, checkUpdate }), 1);
     assert.deepEqual(lines, [['err', 'Error: No saved analysis found. Run "ai-system-flow start" without --reuse first.']]);
   }
+
+  // An unknown option ends start before it begins: no check.
+  lines.length = 0;
+  assert.equal(await main(['start', '--bogus'], options), 1);
+  assert.deepEqual(asked, [current, current]);
+  assert.ok(!lines.some(([, line]) => line.startsWith('A newer')));
+});
+
+test('start (without --reuse) runs while the check is still pending', async () => {
+  const lines = [];
+  let release;
+  const run = main(['start', '--no-open'], {
+    cwd: await tempDir(),
+    out: (line) => lines.push(['out', line]),
+    err: (line) => lines.push(['err', line]),
+    checkUpdate: () => new Promise((resolve) => { release = resolve; }),
+  });
+  assert.ok(await until(() => lines.length === 1 && release), 'start finished its work while the check was pending');
+  assert.match(lines[0][1], /^Error: .*Run "ai-system-flow init" first/);
+  release('99.0.0');
+  assert.equal(await run, 1);
+  assert.match(lines[1][1], /^A newer ai-system-flow is available: 99\.0\.0 /);
 });
 
 test('a successful start prints the notice after the web view address', async () => {
   const cwd = await tempDir();
-  const port = await new Promise((resolve) => {
-    const server = net.createServer().listen(0, '127.0.0.1', () => {
-      const { port: free } = server.address();
-      server.close(() => resolve(free));
-    });
-  });
-  await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ include: ['app.js'], port }));
   await mkdir(path.join(cwd, '.ai-system-flow'));
   await writeFile(path.join(cwd, '.ai-system-flow', 'analysis.json'), JSON.stringify({ version: ANALYSIS_VERSION, language: 'en' }));
   // In a child process, which exits once main returns and the server would keep running.
@@ -242,8 +308,23 @@ test('a successful start prints the notice after the web view address', async ()
     writeSync(1, JSON.stringify(lines));
     process.exit(code);
   `;
-  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { cwd });
-  const lines = JSON.parse(stdout);
+  // The config needs a fixed port, which another process can take between
+  // finding it free and the child binding it: try again with another.
+  let lines = null;
+  for (let attempt = 0; attempt < 3 && !lines; attempt += 1) {
+    const port = await new Promise((resolve) => {
+      const server = net.createServer().listen(0, '127.0.0.1', () => {
+        const { port: free } = server.address();
+        server.close(() => resolve(free));
+      });
+    });
+    await writeFile(path.join(cwd, 'ai-system-flow.config.json'), JSON.stringify({ include: ['app.js'], port }));
+    const { stdout, stderr } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { cwd, timeout: 15000 })
+      .catch((error) => ({ stdout: '', stderr: error.stderr }));
+    if (stdout) lines = JSON.parse(stdout);
+    else if (!/EADDRINUSE|in use/i.test(stderr)) assert.fail(`start failed: ${stderr}`);
+  }
+  assert.ok(lines, 'start succeeded within three ports');
   assert.match(lines.at(-2), /^ai-system-flow is running at http:\/\/127\.0\.0\.1:\d+\/ /);
   assert.match(lines.at(-1), /^A newer ai-system-flow is available: 99\.0\.0 /);
 });
