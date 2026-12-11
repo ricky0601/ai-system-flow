@@ -42,8 +42,9 @@ function isFullyQualified(dir, platform) {
  * non-final match is used only when nothing better comes later. A match with a
  * file inside projectRoot, by its path or by where its links point, is skipped,
  * and so is a match in the node_modules/.bin of projectRoot or of a folder above
- * it: npx adds exactly those, and a workspace root's one holds executables of
- * every package's dependencies. Other node_modules/.bin folders, such as the
+ * it (npx adds exactly those, and a workspace root's one holds executables of
+ * every package's dependencies), as is any file in or linking into the
+ * node_modules of those folders. Other node_modules/.bin folders, such as the
  * ones version managers like mise install agents into, are used.
  * Returns { command, prefixArgs, shell, env } with env.PATH limited to the safe
  * entries, or null when no candidate exists. When every candidate was skipped,
@@ -66,10 +67,13 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
   // The node_modules/.bin of the project and of every folder above it, also
   // by where they point, for a PATH entry that links to one of them.
   const ancestorBins = [];
+  const ancestorModules = [];
   for (const root of roots) {
     for (let folder = root; ; folder = p.dirname(folder)) {
-      const bin = p.join(folder, 'node_modules', '.bin');
+      const modules = p.join(folder, 'node_modules');
+      const bin = p.join(modules, '.bin');
       ancestorBins.push(bin, p.resolve(realpath(bin)));
+      ancestorModules.push(modules, p.resolve(realpath(modules)));
       if (p.dirname(folder) === folder) break;
     }
   }
@@ -79,8 +83,10 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
     if (ancestorBins.some((known) => same(known, bin))) return true;
     return same(p.basename(bin), '.bin') && same(p.basename(modules), 'node_modules') && roots.some((root) => contains(p.dirname(modules), root));
   });
-  // A candidate file in such a folder, by its path or by where it links.
-  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file))) || aboveBin(p.dirname(p.resolve(realpath(file))));
+  // A candidate file in such a folder, or one that links into the node_modules
+  // of the project or a folder above it (an npm .bin link leads to the package).
+  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file)))
+    || ancestorModules.some((modules) => contains(modules, p.resolve(realpath(file))));
   const skipped = (dir) => inside(dir) || aboveBin(dir);
 
   const dirs = [];
