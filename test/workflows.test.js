@@ -176,9 +176,19 @@ function evaluate(value, github) {
   return new Function('get', 'fromJSON', 'format', `return (${js});`)(get, JSON.parse, format);
 }
 
+// The expressions are pinned as written: a different form must be a deliberate
+// change here, not something the evaluator above happens to read the same way.
+const EXPRESSIONS = {
+  group: "${{ github.event_name == 'pull_request' && format('test-pr-{0}', github.event.pull_request.number) || format('test-run-{0}', github.run_id) }}",
+  cancel: "${{ github.event_name == 'pull_request' }}",
+  os: "${{ github.event.pull_request.draft && fromJSON('[\"windows-latest\"]') || fromJSON('[\"ubuntu-latest\", \"windows-latest\"]') }}",
+  node: "${{ github.event.pull_request.draft && fromJSON('[20]') || fromJSON('[20, 22]') }}",
+  codex: '${{ !github.event.pull_request.draft }}',
+};
+const pr = (number, draft, run_id) => ({ event_name: 'pull_request', run_id, event: { pull_request: { number, draft } } });
 const EVENTS = {
-  draft: { event_name: 'pull_request', run_id: 7, event: { pull_request: { number: 24, draft: true } } },
-  ready: { event_name: 'pull_request', run_id: 8, event: { pull_request: { number: 24, draft: false } } },
+  draft: pr(24, true, 7),
+  ready: pr(24, false, 8),
   push: { event_name: 'push', run_id: 9, event: {} },
   manual: { event_name: 'workflow_dispatch', run_id: 10, event: {} },
 };
@@ -191,6 +201,11 @@ function jobLines(lines, name) {
   return lines.slice(start + 1, end === -1 ? undefined : end);
 }
 
+/** The keys of a job at job level (indentation 4). */
+const jobKeys = (lines, name) => jobLines(lines, name)
+  .filter((line) => line.trim() && !isComment(line) && indentOf(line) === 4)
+  .map((line) => key(line, `job ${name}`)[0]);
+
 test('pull requests run again when marked ready, and a new push cancels only the run for the previous head', () => {
   const lines = readWorkflow('test.yml');
   assert.deepEqual(topBlock(lines, 'on:'), [
@@ -199,20 +214,32 @@ test('pull requests run again when marked ready, and a new push cancels only the
     'workflow_dispatch:',
   ]);
   const concurrency = Object.fromEntries(topBlock(lines, 'concurrency:').map((line) => key(line, 'concurrency')));
-  assert.deepEqual(Object.keys(concurrency), ['group', 'cancel-in-progress']);
+  assert.deepEqual(concurrency, { group: EXPRESSIONS.group, 'cancel-in-progress': EXPRESSIONS.cancel });
   const run = (github) => [evaluate(concurrency.group, github), evaluate(concurrency['cancel-in-progress'], github)];
   assert.deepEqual(run(EVENTS.draft), ['test-pr-24', true]);
   assert.deepEqual(run(EVENTS.ready), ['test-pr-24', true], 'draft and ready runs of one PR share a group');
+  assert.deepEqual(run(pr(25, false, 11)), ['test-pr-25', true], 'another PR has its own group');
   assert.deepEqual(run(EVENTS.push), ['test-run-9', false], 'a push to main is never cancelled');
+  assert.deepEqual(run({ ...EVENTS.push, run_id: 12 }), ['test-run-12', false], 'nor replaced by the next push');
   assert.deepEqual(run(EVENTS.manual), ['test-run-10', false], 'a manual run is never cancelled');
 });
 
 test('a draft pull request runs Windows on Node 20 and release-toolchain; everything else runs all jobs', () => {
   const lines = readWorkflow('test.yml');
-  assert.deepEqual(topKeys(lines).filter((k) => k === 'jobs'), ['jobs']);
-  const jobs = lines.filter((line) => indentOf(line) === 2 && !isComment(line) && line.trim()).map((line) => line.trim());
-  assert.deepEqual(jobs.slice(-3), ['test:', 'windows-codex:', 'release-toolchain:'], 'the three jobs, and no other');
+  const jobsAt = lines.indexOf('jobs:');
+  assert.notEqual(jobsAt, -1, 'workflow jobs:');
+  const jobs = lines.slice(jobsAt + 1)
+    .filter((line) => line.trim() && !isComment(line) && indentOf(line) === 2)
+    .map((line) => key(line, 'jobs')[0]);
+  assert.deepEqual([...jobs].sort(), ['release-toolchain', 'test', 'windows-codex'], 'the three jobs, and no other');
+
+  // test and release-toolchain run on every event; only the matrix shrinks for drafts.
+  for (const name of ['test', 'release-toolchain']) {
+    const keys = jobKeys(lines, name);
+    for (const k of [...SKIPS, 'needs']) assert.ok(!keys.includes(k), `${name} has no ${k}`);
+  }
   const job = jobLines(lines, 'test');
+  assert.ok(job.includes('    runs-on: ${{ matrix.os }}') && job.includes('      - run: npm test'), 'test runs npm test on the matrix OS');
   const start = job.indexOf('      matrix:');
   assert.notEqual(start, -1, 'test has a matrix');
   const end = job.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) <= 6);
@@ -222,11 +249,19 @@ test('a draft pull request runs Windows on Node 20 and release-toolchain; everyt
       assert.equal(indentOf(line), 8, `unsupported YAML in the test matrix: ${line.trim()}`);
       return key(line, 'test matrix');
     }));
-  assert.deepEqual(Object.keys(matrix), ['os', 'node'], 'the matrix has os and node only');
+  assert.deepEqual(matrix, { os: EXPRESSIONS.os, node: EXPRESSIONS.node });
   const jobsFor = (github) => evaluate(matrix.os, github).flatMap((os) => evaluate(matrix.node, github).map((node) => `${os}, ${node}`));
+
+  // windows-codex: skipped only for drafts, and otherwise unchanged.
   const codex = parseJob(lines, 'windows-codex');
-  assert.deepEqual(skippable(codex.keys), ['if']);
+  assert.equal(codex.keys.if, EXPRESSIONS.codex);
+  assert.equal(codex.keys['runs-on'], 'windows-latest');
+  assert.ok(!('needs' in codex.keys) && !('continue-on-error' in codex.keys), 'windows-codex has no needs and may not fail');
   for (const step of codex.steps) assert.deepEqual(skippable(step), [], 'no windows-codex step has a condition');
+  assert.deepEqual(codex.steps.filter((step) => 'run' in step).map(({ run, env }) => ({ run, env })), [
+    { run: 'npm install -g @openai/codex', env: undefined },
+    { run: 'node ci/windows-smoke.mjs', env: { EXPECT_REAL_CODEX: "'1'" } },
+  ]);
 
   assert.deepEqual(jobsFor(EVENTS.draft), ['windows-latest, 20']);
   assert.equal(evaluate(codex.keys.if, EVENTS.draft), false, 'windows-codex waits until the PR is ready');
@@ -235,7 +270,6 @@ test('a draft pull request runs Windows on Node 20 and release-toolchain; everyt
     assert.deepEqual(jobsFor(EVENTS[name]), all, name);
     assert.equal(evaluate(codex.keys.if, EVENTS[name]), true, name);
   }
-  // release-toolchain has no condition (checked above), so it runs for drafts too.
 });
 
 /** The script of the version check in release-draft, which must always run, in the default shell. */
