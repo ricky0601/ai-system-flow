@@ -233,7 +233,7 @@ export async function loginAntigravity({ command } = {}) {
   if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete. ${ANTIGRAVITY_SIGN_IN}`);
 }
 
-/** command overrides the resolved CLI, for tests. model null or undefined uses the account's default. */
+/** command is a resolveAntigravityCommand result; without one, agy is looked up on PATH. model null or undefined uses the account's default. */
 export function createAntigravityRunner({ timeoutMs = 15 * 60_000, command, model } = {}) {
   return async function runAgent({ prompt, schema, onStop, stopped }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));

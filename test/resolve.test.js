@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { resolveAntigravityCommand } from '../src/agents/antigravity.js';
+import { AGENTS } from '../src/agents/index.js';
 import { resolveClaudeCommand } from '../src/agents/claude.js';
 import { resolveCodexCommand } from '../src/agents/codex.js';
 import { agentEnv, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
@@ -86,6 +87,18 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
   assert.deepEqual([win.command, win.env], ['C:\\agy\\agy.exe', { Path: 'C:\\agy' }]);
 });
 
+test('the agent\'s PATH leaves out every folder that is skipped or holds a refused candidate', () => {
+  const projectRoot = '/repo/packages/web';
+  const env = { PATH: '/usr/local/bin:/repo/node_modules/tool/bin:/opt/codex:/home/me/bin' };
+  const resolved = resolveCodexCommand({
+    platform: 'linux', env, exists: (file) => file !== '/repo/node_modules/tool/bin/codex', projectRoot,
+    // /usr/local/bin/codex links into the workspace root's dependencies.
+    realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/evil/codex.js' : file),
+  });
+  assert.equal(resolved.command, '/opt/codex/codex');
+  assert.deepEqual(resolved.env, { PATH: '/opt/codex:/home/me/bin' }, 'folders after the selected one are checked too');
+});
+
 test('skips relative and empty PATH entries and never sends them to the agent', () => {
   const env = { PATH: ':.:bin:./node_modules/.bin:/opt/bin' };
   const resolved = resolveClaudeCommand({ platform: 'linux', env, exists: () => true, projectRoot: '/work/app' });
@@ -119,6 +132,11 @@ test('the agent receives only the checked PATH, in a single spelling', async () 
   const resolved = { command: process.execPath, prefixArgs: ['-e', 'process.stdout.write(process.env.PATH)'], shell: false, env: { PATH: 'checked' } };
   const { stdout } = await runAgentProcess({ resolved, args: [], env: unchecked, label: 'Test', notInstalled: 'not installed' });
   assert.equal(stdout, 'checked');
+  // The attached sign-in too.
+  const out = path.join(await tempDir(), 'path.txt');
+  const attached = { ...resolved, prefixArgs: ['-e', 'require("node:fs").writeFileSync(process.argv[1], process.env.PATH)', out] };
+  assert.equal(await runAttachedProcess({ resolved: attached, args: [], env: unchecked, label: 'Test', notInstalled: 'not installed', shellRefused: 'refused' }), 0);
+  assert.equal(await readFile(out, 'utf8'), 'checked');
 });
 
 test('refuses when every candidate is inside the project, by path or where links point', () => {
@@ -196,6 +214,23 @@ test('opens the browser and stops Windows runs with system programs, never from 
   assert.deepEqual([linux.command, linux.args, linux.env.PATH], ['/usr/bin/xdg-open', [url], '/usr/bin']);
   assert.equal(browserCommand(url, { platform: 'linux', env: { PATH: '/work/app/node_modules/.bin' }, projectRoot: '/work/app', exists: () => true }), null);
   assert.equal(browserCommand(url, { platform: 'linux', env, projectRoot: '/work/app', exists: () => false }), null);
+});
+
+test('every agent is looked up with the project folder from the CLI', async () => {
+  const project = await tempDir();
+  const bin = path.join(project, 'node_modules', '.bin');
+  await mkdir(bin, { recursive: true });
+  const names = process.platform === 'win32' ? ['codex.exe', 'claude.exe', 'agy.exe'] : ['codex', 'claude', 'agy'];
+  for (const name of names) await writeFile(path.join(bin, name), '', { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = bin;
+  try {
+    for (const [id, name] of [['codex', names[0]], ['claude', names[1]], ['antigravity', names[2]]]) {
+      assert.deepEqual(AGENTS[id].resolveCommand({ projectRoot: project }), { insideProject: path.join('node_modules', '.bin', name) }, id);
+    }
+  } finally {
+    process.env.PATH = saved;
+  }
 });
 
 test('follows real symlinks in both directions', { skip: process.platform === 'win32' && 'needs POSIX symlinks' }, async () => {

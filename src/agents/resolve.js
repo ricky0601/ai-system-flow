@@ -46,8 +46,8 @@ function isFullyQualified(dir, platform) {
  * every package's dependencies), as is any file in or linking into the
  * node_modules of those folders. Other node_modules/.bin folders, such as the
  * ones version managers like mise install agents into, are used.
- * Returns { command, prefixArgs, shell, env } with env.PATH limited to the safe
- * entries, or null when no candidate exists. When every candidate was skipped,
+ * Returns { command, prefixArgs, shell, env } with env.PATH limited to the
+ * entries that are not skipped and hold no refused candidate, or null when no candidate exists. When every candidate was skipped,
  * returns { insideProject: file }, or else { aboveProject: file }.
  */
 export function resolveOnPath({ platform = process.platform, env = process.env, projectRoot, realpath = realpathOrSelf, candidate }) {
@@ -63,62 +63,49 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
     return rel === '' || !(rel === '..' || rel.startsWith(`..${p.sep}`) || p.isAbsolute(rel));
   };
   const inside = (file) => roots.some((root) => contains(root, p.resolve(file)) || contains(root, p.resolve(realpath(file))));
-  const same = platform === 'win32' ? (a, b) => a.toLowerCase() === b.toLowerCase() : (a, b) => a === b;
-  // The node_modules/.bin of the project and of every folder above it, also
-  // by where they point, for a PATH entry that links to one of them.
-  const ancestorBins = [];
-  const ancestorModules = [];
+  // The node_modules and node_modules/.bin of the project and of every folder
+  // above it, also where they point: npx puts those .bin folders on PATH, and a
+  // workspace root's ones hold what every package's dependencies install.
+  const ancestorDeps = [];
   for (const root of roots) {
     for (let folder = root; ; folder = p.dirname(folder)) {
       const modules = p.join(folder, 'node_modules');
       const bin = p.join(modules, '.bin');
-      ancestorBins.push(bin, p.resolve(realpath(bin)));
-      ancestorModules.push(modules, p.resolve(realpath(modules)));
+      ancestorDeps.push(modules, p.resolve(realpath(modules)), p.resolve(realpath(bin)));
       if (p.dirname(folder) === folder) break;
     }
   }
-  // A node_modules/.bin whose package folder is the project or one above it.
-  const aboveBin = (dir) => [p.resolve(dir), p.resolve(realpath(dir))].some((bin) => {
-    const modules = p.dirname(bin);
-    if (ancestorBins.some((known) => same(known, bin))) return true;
-    return same(p.basename(bin), '.bin') && same(p.basename(modules), 'node_modules') && roots.some((root) => contains(p.dirname(modules), root));
-  });
-  // A candidate file in such a folder, or one that links into the node_modules
-  // of the project or a folder above it (an npm .bin link leads to the package).
-  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file))) || aboveBin(p.dirname(p.resolve(realpath(file))))
-    || ancestorModules.some((modules) => contains(modules, p.resolve(realpath(file))));
-  const skipped = (dir) => inside(dir) || aboveBin(dir);
+  const inDeps = (file) => [p.resolve(file), p.resolve(realpath(file))].some((f) => ancestorDeps.some((deps) => contains(deps, f)));
 
-  const dirs = [];
-  for (const entry of entries) {
-    const dir = platform === 'win32' ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
-    if (isFullyQualified(dir, platform) && !skipped(dir)) dirs.push(dir);
-  }
-  const withPath = (resolved) => ({ ...resolved, env: { [pathKey ?? 'PATH']: dirs.join(platform === 'win32' ? ';' : ':') } });
-
+  // Every entry is checked, so the agent's PATH also leaves out folders whose
+  // candidate was refused, including ones after the selected candidate.
+  const kept = [];
+  let selected = null;
+  let fallback = null;
   let blocked = null;
   let above = null;
-  let fallback = null;
   for (const entry of entries) {
     const dir = platform === 'win32' ? entry.trim().replace(/^"(.*)"$/, '$1') : entry;
     if (!isFullyQualified(dir, platform)) continue;
+    let refused = inside(dir) || inDeps(dir);
     const found = candidate(dir, p);
-    if (!found) continue;
-    if (inside(dir) || found.files.some(inside)) {
-      blocked ??= found.files.find(inside) ?? found.files[0];
-      continue;
+    if (found) {
+      if (inside(dir) || found.files.some(inside)) {
+        blocked ??= found.files.find(inside) ?? found.files[0];
+        refused = true;
+      } else if (inDeps(dir) || found.files.some(inDeps)) {
+        above ??= found.files.find(inDeps) ?? found.files[0];
+        refused = true;
+      } else if (found.final === false) {
+        fallback ??= found.resolved;
+      } else {
+        selected ??= found.resolved;
+      }
     }
-    if (aboveBin(dir) || found.files.some(aboveFile)) {
-      above ??= found.files[0];
-      continue;
-    }
-    if (found.final === false) {
-      fallback ??= found.resolved;
-      continue;
-    }
-    return withPath(found.resolved);
+    if (!refused) kept.push(dir);
   }
-  if (fallback) return withPath(fallback);
+  const chosen = selected ?? fallback;
+  if (chosen) return { ...chosen, env: { [pathKey ?? 'PATH']: kept.join(platform === 'win32' ? ';' : ':') } };
   if (blocked) {
     // Named relative to the project when it is there by path or by where it points.
     for (const file of [p.resolve(blocked), p.resolve(realpath(blocked))]) {

@@ -117,7 +117,8 @@ export function runAttachedProcess({ resolved, args, env, label, notInstalled, s
 }
 
 /**
- * Runs an agent CLI. resolved is { command, prefixArgs, shell } or null when the
+ * Runs an agent CLI. resolved is a resolveOnPath result: { command, prefixArgs,
+ * shell, env }, a refusal, or null when the
  * CLI is not installed. With onLine, stdout is delivered line by line; an error
  * thrown from onLine stops the process tree and rejects. onStop(error) is called
  * as soon as a run fails, before waiting for the process tree to end. When
