@@ -27,6 +27,33 @@ const ATTACHED_SIGNALS = process.platform === 'win32' ? ['SIGINT', 'SIGHUP'] : S
 // How long a stopped run waits for the agent to exit before reporting anyway.
 const STOP_WAIT_MS = 5000;
 
+// POSIX runs whose process group must follow ai-system-flow when it is
+// suspended (Ctrl+Z) and continued (fg, bg): the terminal's SIGTSTP and the
+// shell's SIGCONT reach only ai-system-flow's own group. One handler serves
+// every run: stopping ai-system-flow inside a per-run handler would leave the
+// groups of the other runs going.
+const suspendable = new Set();
+function onSuspend() {
+  for (const run of suspendable) run.suspend();
+  // SIGTSTP no longer stops this process once it is handled; SIGSTOP does.
+  process.kill(process.pid, 'SIGSTOP');
+}
+function onContinue() {
+  for (const run of suspendable) run.resume();
+}
+function followSuspend(run) {
+  if (suspendable.size === 0) {
+    process.on('SIGTSTP', onSuspend);
+    process.on('SIGCONT', onContinue);
+  }
+  suspendable.add(run);
+}
+function unfollowSuspend(run) {
+  if (!suspendable.delete(run) || suspendable.size > 0) return;
+  process.off('SIGTSTP', onSuspend);
+  process.off('SIGCONT', onContinue);
+}
+
 /** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
 export function quoteWindowsArg(arg) {
   if (/^[A-Za-z0-9_\-.:\\/=,@+]+$/.test(arg)) return arg;
@@ -146,13 +173,41 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let settled = false;
     let closed = false;
     let timer = null;
+    let deadline = 0;
+    let remaining = null; // time left while suspended
     let listening = false;
 
+    const onTimeout = () => finish(new AgentError(`${label} did not finish within ${Math.round(timeoutMs / 60_000)} minutes.`));
+    const signalGroup = (signal) => {
+      try {
+        process.kill(-child.pid, signal);
+      } catch {
+        // The group has already exited; its close event ends the run.
+      }
+    };
+    // Time spent suspended does not count against the time limit.
+    const run = {
+      suspend() {
+        if (timer && remaining === null) {
+          clearTimeout(timer);
+          remaining = Math.max(0, deadline - performance.now());
+        }
+        signalGroup('SIGSTOP');
+      },
+      resume() {
+        signalGroup('SIGCONT');
+        if (remaining === null) return;
+        deadline = performance.now() + remaining;
+        timer = setTimeout(onTimeout, remaining);
+        remaining = null;
+      },
+    };
     const onSignal = (signal) => finish(new AgentInterruptedError(signal));
     const release = () => {
       if (!listening) return;
       listening = false;
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      unfollowSuspend(run);
     };
 
     const finish = (error, value) => {
@@ -210,10 +265,12 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       // Terminal signals no longer reach a separate group automatically.
       listening = true;
       for (const signal of STOP_SIGNALS) process.on(signal, onSignal);
+      if (child.pid !== undefined) followSuspend(run);
     }
     child.on('error', (error) => finish(error.code === 'ENOENT' ? new AgentError(notInstalled) : error));
     if (timeoutMs) {
-      timer = setTimeout(() => finish(new AgentError(`${label} did not finish within ${Math.round(timeoutMs / 60_000)} minutes.`)), timeoutMs);
+      deadline = performance.now() + timeoutMs;
+      timer = setTimeout(onTimeout, timeoutMs);
     }
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
