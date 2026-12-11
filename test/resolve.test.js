@@ -63,6 +63,12 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
     realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/@openai/codex/bin/codex.js' : file),
   });
   assert.deepEqual(throughBin, { aboveProject: '/usr/local/bin/codex' });
+  // Into the workspace root's bin folder when that folder is itself a link elsewhere.
+  const relocated = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/usr/local/bin' }, exists: () => true, projectRoot,
+    realpath: (file) => ({ '/usr/local/bin/codex': '/ext/bin/codex', '/repo/node_modules/.bin': '/ext/bin' })[file] ?? file,
+  });
+  assert.deepEqual(relocated, { aboveProject: '/usr/local/bin/codex' });
   // An npm global install links into its own node_modules, which is not above the project.
   const global = resolveCodexCommand({
     platform: 'linux', env: { PATH: '/usr/local/bin' }, exists: () => true, projectRoot,

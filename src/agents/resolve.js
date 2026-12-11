@@ -85,7 +85,7 @@ export function resolveOnPath({ platform = process.platform, env = process.env, 
   });
   // A candidate file in such a folder, or one that links into the node_modules
   // of the project or a folder above it (an npm .bin link leads to the package).
-  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file)))
+  const aboveFile = (file) => aboveBin(p.dirname(p.resolve(file))) || aboveBin(p.dirname(p.resolve(realpath(file))))
     || ancestorModules.some((modules) => contains(modules, p.resolve(realpath(file))));
   const skipped = (dir) => inside(dir) || aboveBin(dir);
 
