@@ -160,6 +160,7 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   jobs, a ready pull request all of them, and a new push cancels the run for the previous head
   (`.github/workflows/test.yml`, decided in #24). Re-running a draft run keeps its two jobs; a
   full run needs a new event (push, reopen, or ready for review) while the PR is not a draft.
+  Converting a ready PR back to a draft starts no run; its last full run stays until the next push.
 - Release: `npm version patch|minor` then `git push --follow-tags`. The `publish` workflow
   (`.github/workflows/publish.yaml`) checks that the tag matches `package.json`, runs the tests,
   and publishes with npm trusted publishing and provenance. Do not run `npm publish` locally.
