@@ -1,6 +1,8 @@
 // Tells users of "start" when a newer ai-system-flow is on npm. The only data
 // sent is the package name in the registry URL; every failure is ignored.
 
+import https from 'node:https';
+
 const LATEST_URL = 'https://registry.npmjs.org/ai-system-flow/latest';
 const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 // The answer is about 2 KB; anything far larger is not read to the end.
@@ -16,42 +18,56 @@ function isNewer(latest, current) {
   return false;
 }
 
-async function readLimited(body) {
-  const reader = body.getReader();
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return Buffer.concat(chunks).toString('utf8');
-    size += value.length;
-    if (size > MAX_BYTES) throw new Error('response too large');
-    chunks.push(value);
-  }
-}
-
 /**
  * The newer version on npm, or null. No request is made when
  * NO_UPDATE_NOTIFIER or CI is set, even to an empty value, or stdout is not a
  * terminal. Redirects are not followed: the registry URL is the only request.
+ *
+ * node:https rather than fetch: the socket is destroyed when the check ends,
+ * so a stalled connection cannot keep the process alive after the time limit,
+ * and a request-own agent (agent: false) never uses a proxy, even when Node is
+ * told to read proxy variables (NODE_USE_ENV_PROXY). `request` and `url` are
+ * replaced in tests.
  */
-export async function checkForUpdate({ current, env = process.env, isTTY = process.stdout.isTTY, fetch = globalThis.fetch, timeoutMs = 1500 }) {
+export async function checkForUpdate({ current, env = process.env, isTTY = process.stdout.isTTY, request = https.request, url = LATEST_URL, timeoutMs = 1500 }) {
   if (env.NO_UPDATE_NOTIFIER !== undefined || env.CI !== undefined || !isTTY) return null;
-  // A plain timer, unlike AbortSignal.timeout, keeps the process alive until
-  // the check settles, so a run that ends early still gets the notice.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(LATEST_URL, { signal: controller.signal, redirect: 'error', headers: { accept: 'application/json' } });
-    if (!response.ok || !response.body) return null;
-    const { version } = JSON.parse(await readLimited(response.body));
-    return typeof version === 'string' && isNewer(version, current) ? version : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-    // Also ends an error response's body that was never read.
-    controller.abort();
-  }
+  return new Promise((resolve) => {
+    let req = null;
+    // A plain timer keeps the process alive until the check settles, so a run
+    // that ends early still gets the notice.
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    function finish(version) {
+      clearTimeout(timer);
+      // Ends the connection in every state: connecting, waiting, or reading.
+      req?.destroy();
+      resolve(version);
+    }
+    try {
+      req = request(url, { agent: false, headers: { accept: 'application/json' } }, (res) => {
+        if (res.statusCode !== 200) return finish(null);
+        const chunks = [];
+        let size = 0;
+        res.on('data', (chunk) => {
+          size += chunk.length;
+          if (size > MAX_BYTES) return finish(null);
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          try {
+            const { version } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            finish(typeof version === 'string' && isNewer(version, current) ? version : null);
+          } catch {
+            finish(null);
+          }
+        });
+        res.on('error', () => finish(null));
+      });
+      req.on('error', () => finish(null));
+      req.end();
+    } catch {
+      finish(null);
+    }
+  });
 }
 
 export function updateNotice(latest, current) {

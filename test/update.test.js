@@ -1,67 +1,171 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { promisify } from 'node:util';
 import { ANALYSIS_VERSION } from '../src/analyze.js';
 import { main } from '../src/cli.js';
 import { checkForUpdate, updateNotice } from '../src/update.js';
 import { tempDir } from './helpers.js';
 
-const json = (body, init) => async () => new Response(JSON.stringify(body), init);
-const check = (fetch, options = {}) => checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, fetch, ...options });
-// A body that sends nothing until the request is aborted.
-const stalledBody = (signal) => new ReadableStream({ start(controller) { signal.addEventListener('abort', () => controller.error(signal.reason)); } });
+const UPDATE_MODULE = JSON.stringify(new URL('../src/update.js', import.meta.url).href);
 
-test('reports only a newer x.y.z version from the npm registry, without following redirects', async () => {
-  const requests = [];
-  const fetch = async (url, options) => {
-    requests.push([url, options.redirect, options.signal instanceof AbortSignal]);
-    return new Response(JSON.stringify({ name: 'ai-system-flow', version: '0.10.0' }));
+// A local HTTP server standing in for the registry; the check reaches it with
+// http.request. `sockets` counts the connections the server saw open and close.
+async function serve(handler) {
+  const sockets = { opened: 0, closed: 0 };
+  const server = http.createServer(handler);
+  server.on('connection', (socket) => {
+    sockets.opened += 1;
+    socket.on('close', () => { sockets.closed += 1; });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  after(() => {
+    server.closeAllConnections();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  return { url: `http://127.0.0.1:${server.address().port}/ai-system-flow/latest`, sockets };
+}
+const answer = (status, body, headers = {}) => (req, res) => {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers });
+  res.end(typeof body === 'string' ? body : JSON.stringify(body));
+};
+const stall = () => {};
+const check = (url, options = {}) => checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url, ...options });
+const runChild = (script, env = process.env) =>
+  promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], { env, timeout: 15000 });
+
+async function until(condition) {
+  for (let i = 0; i < 100 && !condition(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+  return condition();
+}
+
+test('asks the npm registry with an agent of its own and reports only a newer x.y.z version', async () => {
+  const asked = [];
+  const request = (url, options) => {
+    asked.push([url, options.agent]);
+    throw new Error('no network in tests');
   };
-  assert.equal(await check(fetch), '0.10.0', 'compared as numbers, not text');
-  assert.deepEqual(requests, [['https://registry.npmjs.org/ai-system-flow/latest', 'error', true]]);
-  assert.equal(await check(json({ version: '1.0.0' })), '1.0.0');
-  for (const version of ['0.4.0', '0.3.9', '0.4.1-beta.1', '9.9.9\n\u001b]0;x\u0007', 'latest', 4, undefined]) {
-    assert.equal(await check(json({ version })), null, JSON.stringify(version));
+  assert.equal(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request }), null);
+  assert.deepEqual(asked, [['https://registry.npmjs.org/ai-system-flow/latest', false]]);
+
+  let version;
+  const { url } = await serve((req, res) => answer(200, { name: 'ai-system-flow', version })(req, res));
+  version = '0.10.0';
+  assert.equal(await check(url), '0.10.0', 'compared as numbers, not text');
+  version = '1.0.0';
+  assert.equal(await check(url), '1.0.0');
+  for (version of ['0.4.0', '0.3.9', '0.4.1-beta.1', '9.9.9\n\u001b]0;x\u0007', 'latest', 4, undefined]) {
+    assert.equal(await check(url), null, JSON.stringify(version));
   }
 });
 
-test('ignores every failure', async () => {
-  assert.equal(await check(json({ version: '9.0.0' }, { status: 503 })), null, 'HTTP error');
-  assert.equal(await check(async () => new Response('{"version":')), null, 'invalid JSON');
-  assert.equal(await check(async () => { throw new TypeError('fetch failed'); }), null, 'network error');
-  assert.equal(await check(async () => new Response(JSON.stringify({ version: '9.0.0', pad: 'x'.repeat(2 * 1024 * 1024) }))), null, 'too large');
+test('ignores every failure and follows no redirect', async () => {
+  const target = await serve(answer(200, { version: '9.0.0' }));
+  const redirect = await serve(answer(301, '', { location: target.url }));
+  assert.equal(await check(redirect.url), null, 'redirect');
+  assert.equal(target.sockets.opened, 0, 'the redirect target is never asked');
+  assert.equal(await check((await serve(answer(503, { version: '9.0.0' }))).url), null, 'HTTP error');
+  assert.equal(await check((await serve(answer(200, '{"version":'))).url), null, 'invalid JSON');
+  assert.equal(await check((await serve(answer(200, { version: '9.0.0', pad: 'x'.repeat(2 * 1024 * 1024) }))).url), null, 'too large');
+  const port = await new Promise((resolve) => {
+    const server = net.createServer().listen(0, '127.0.0.1', () => {
+      const { port: free } = server.address();
+      server.close(() => resolve(free));
+    });
+  });
+  assert.equal(await check(`http://127.0.0.1:${port}/`), null, 'connection refused');
 });
 
-test('gives up after the time limit, before or during the answer', async () => {
-  const before = (url, { signal }) => new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-  const during = async (url, { signal }) => new Response(stalledBody(signal));
-  let errorBodyEnded = false;
-  const errorBody = async (url, { signal }) => {
-    signal.addEventListener('abort', () => { errorBodyEnded = true; });
-    return new Response(stalledBody(signal), { status: 503 });
+test('gives up after the time limit, before or during the answer, and closes the connection', async () => {
+  const before = stall;
+  const during = (req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{"version":');
   };
-  for (const fetch of [before, during, errorBody]) {
+  const errorBody = (req, res) => {
+    res.writeHead(503);
+    res.write('unavailable');
+  };
+  for (const handler of [before, during, errorBody]) {
+    const { url, sockets } = await serve(handler);
     const started = Date.now();
-    assert.equal(await check(fetch, { timeoutMs: 50 }), null);
+    assert.equal(await check(url, { timeoutMs: 50 }), null);
     assert.ok(Date.now() - started < 1000);
+    assert.ok(await until(() => sockets.opened === 1 && sockets.closed === 1), 'the connection is closed');
   }
-  assert.ok(errorBodyEnded, 'an unread error response is ended');
+
+  // Still connecting: a name lookup that never answers.
+  let pending = null;
+  const request = (url, options, callback) => {
+    pending = http.request(url, { ...options, lookup: () => {} }, callback);
+    return pending;
+  };
+  assert.equal(await check('http://registry.invalid/', { request, timeoutMs: 50 }), null);
+  assert.ok(pending.destroyed, 'the connecting request is ended');
+});
+
+test('a stalled registry does not keep the process alive after the time limit', async () => {
+  const { url } = await serve(stall);
+  const script = `
+    import http from 'node:http';
+    const { checkForUpdate } = await import(${UPDATE_MODULE});
+    console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url: ${JSON.stringify(url)}, timeoutMs: 300 })));
+  `;
+  const started = Date.now();
+  const { stdout } = await runChild(script);
+  assert.equal(stdout.trim(), 'null');
+  assert.ok(Date.now() - started < 2500, `exited after ${Date.now() - started} ms`);
+});
+
+test('never uses a proxy, even when Node is told to read proxy variables', async (t) => {
+  const { url, sockets } = await serve(answer(200, { version: '9.0.0' }));
+  let proxied = 0;
+  const proxy = await serve((req, res) => {
+    proxied += 1;
+    answer(200, { version: '8.0.0' })(req, res);
+  });
+  const proxyUrl = new URL(proxy.url).origin;
+  // The first request uses Node's default agent and shows whether this Node
+  // reads proxy variables at all.
+  const script = `
+    import http from 'node:http';
+    const { checkForUpdate } = await import(${UPDATE_MODULE});
+    await new Promise((resolve, reject) => http.get(${JSON.stringify(url)}, (res) => res.resume().on('end', resolve)).on('error', reject));
+    console.log(JSON.stringify(await checkForUpdate({ current: '0.4.0', env: {}, isTTY: true, request: http.request, url: ${JSON.stringify(url)} })));
+  `;
+  const env = { ...process.env, NODE_USE_ENV_PROXY: '1', HTTP_PROXY: proxyUrl, HTTPS_PROXY: proxyUrl, http_proxy: proxyUrl, https_proxy: proxyUrl, NO_PROXY: '', no_proxy: '' };
+  const { stdout } = await runChild(script, env);
+  if (proxied === 0) {
+    t.skip('this Node does not read proxy variables');
+    return;
+  }
+  assert.equal(proxied, 1, 'only the default-agent request went through the proxy');
+  assert.equal(stdout.trim(), '"9.0.0"', 'the check asked the registry directly');
+  assert.equal(sockets.opened, 1);
 });
 
 test('sends no request when turned off, in CI, or without a terminal', async () => {
   let calls = 0;
-  const fetch = async () => {
+  const request = () => {
     calls += 1;
-    return new Response(JSON.stringify({ version: '9.0.0' }));
+    throw new Error('no request expected');
   };
-  for (const options of [{ env: { NO_UPDATE_NOTIFIER: '1' } }, { env: { NO_UPDATE_NOTIFIER: '' } }, { env: { CI: 'true' } }, { env: { CI: '' } }, { isTTY: false }, { isTTY: undefined }]) {
-    assert.equal(await check(fetch, options), null, JSON.stringify(options));
+  for (const options of [{ env: { NO_UPDATE_NOTIFIER: '1' } }, { env: { NO_UPDATE_NOTIFIER: '' } }, { env: { CI: 'true' } }, { env: { CI: '' } }, { isTTY: false }]) {
+    assert.equal(await check('http://127.0.0.1:9/', { request, ...options }), null, JSON.stringify(options));
   }
   assert.equal(calls, 0);
+  // By default the check looks at the real stdout, a pipe here.
+  const script = `
+    const { checkForUpdate } = await import(${UPDATE_MODULE});
+    let calls = 0;
+    const result = await checkForUpdate({ current: '0.4.0', env: {}, request: () => { calls += 1; throw new Error('no request expected'); } });
+    console.log(JSON.stringify([result, calls]));
+  `;
+  assert.equal((await runChild(script)).stdout.trim(), '[null,0]');
 });
 
 test('start prints the notice last, also after an error; other commands do not check', async () => {
