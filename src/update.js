@@ -42,6 +42,12 @@ function isNewer(latest, current) {
  * and a request-own agent (agent: false) never uses a proxy, even when Node is
  * told to read proxy variables (NODE_USE_ENV_PROXY). `request` and `url` are
  * replaced in tests.
+ *
+ * The time limit settles the check, not the name lookup: Node's dns.lookup
+ * (getaddrinfo) cannot be cancelled, so a resolver that never answers can
+ * delay the exit of a run that already ended until the lookup gives up.
+ * Accepted in #23 rather than a cancellable resolver (which ignores the
+ * system's hosts file and scoped DNS) or a separate process for the check.
  */
 export async function checkForUpdate({ current, env = process.env, isTTY = process.stdout.isTTY, request = https.request, url = LATEST_URL, timeoutMs = 1500 }) {
   if (env.NO_UPDATE_NOTIFIER !== undefined || env.CI !== undefined || !isTTY) return null;
