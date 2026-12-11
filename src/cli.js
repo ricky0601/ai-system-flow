@@ -10,6 +10,7 @@ import { createFileCache } from './cache.js';
 import { CONFIG_FILE, loadAgentSetting, loadConfig, OUTPUT_DIR, writeDefaultConfig } from './config.js';
 import { scanProject } from './scan.js';
 import { startServer } from './server.js';
+import { checkForUpdate, updateNotice } from './update.js';
 
 export const HELP = `Usage: ai-system-flow <command> [options]
 
@@ -36,15 +37,33 @@ const COMMANDS = {
   start: { flags: ['--reuse', '--fresh', '--no-open'], run: start },
 };
 
-export async function main(argv, { cwd = process.cwd(), out = console.log, err = console.error } = {}) {
+/** checkUpdate({ current }) resolves with a newer version or null; replaced in tests. */
+export async function main(argv, { cwd = process.cwd(), out = console.log, err = console.error, checkUpdate = checkForUpdate } = {}) {
+  let update = null;
+  // Started by "start" alongside its work; the notice comes last, after the
+  // web view's address or the error that ended the run.
+  const startUpdateCheck = async () => {
+    const current = await packageVersion();
+    update = checkUpdate({ current }).then((latest) => latest && updateNotice(latest, current), () => null);
+  };
+  const code = await runCommand(argv, { cwd, out, err, startUpdateCheck });
+  const notice = await update;
+  if (notice) out(notice);
+  return code;
+}
+
+async function packageVersion() {
+  return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')).version;
+}
+
+async function runCommand(argv, { cwd, out, err, startUpdateCheck }) {
   try {
     if (argv.length === 0 || (argv.length === 1 && ['-h', '--help'].includes(argv[0]))) {
       out(HELP);
       return 0;
     }
     if (argv.length === 1 && ['-v', '--version'].includes(argv[0])) {
-      const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-      out(pkg.version);
+      out(await packageVersion());
       return 0;
     }
     const name = argv[0] === 'agent' ? `agent ${argv[1] ?? ''}`.trim() : argv[0];
@@ -54,7 +73,7 @@ export async function main(argv, { cwd = process.cwd(), out = console.log, err =
     for (const flag of flags) {
       if (!command.flags.includes(flag)) throw new UsageError(`Unknown option "${flag}" for "${name}".`);
     }
-    return await command.run({ cwd, flags, out });
+    return await command.run({ cwd, flags, out, startUpdateCheck });
   } catch (error) {
     if (error instanceof UsageError) {
       err(`${error.message} Run "ai-system-flow --help" for usage.`);
@@ -142,8 +161,9 @@ export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent
   return analysis;
 }
 
-async function start({ cwd, flags, out }) {
+async function start({ cwd, flags, out, startUpdateCheck }) {
   const config = await loadConfig(cwd);
+  await startUpdateCheck();
   const outputFile = path.join(cwd, OUTPUT_DIR, 'analysis.json');
   let analysis;
 

@@ -38,6 +38,7 @@ behaviour has been checked directly (CLI run, or the web view in a browser for U
 | `src/agents/codex.js` | Everything Codex-specific: arguments, sign-in and its check, command resolution, event inspection. |
 | `src/agents/claude.js` | Everything Claude Code-specific: isolation flags, sign-in and its check, command resolution, event inspection. |
 | `src/agents/antigravity.js` | Everything Antigravity CLI (`agy`)-specific: session settings, sign-in and its check, command resolution, event inspection. |
+| `src/update.js` | The new-version notice for `start`: one npm registry request, opt-out with `NO_UPDATE_NOTIFIER`. |
 | `src/server.js` | Local HTTP server for `web/` and `/api/analysis`. |
 | `web/` | The viewer: plain ES modules and CSS, no framework. `i18n.js` holds every UI string. |
 | `test/` | Unit and integration tests (`node:test`). `helpers.js` creates temp project trees. |
@@ -84,6 +85,10 @@ Do not weaken these without an explicit decision recorded in the commit message.
   labels connections "Cited in code" or "Inferred"; never present an inference as cited.
 - **Local server**: binds to `127.0.0.1` only, rejects foreign `Host` headers, and sends the CSP in
   `src/server.js`. No external requests from the viewer (no CDNs, no web fonts from the network).
+- **Network**: apart from the agent CLIs, the only request is `start`'s version check to
+  `https://registry.npmjs.org/ai-system-flow/latest` (package name only; skipped with
+  `NO_UPDATE_NOTIFIER`, `CI`, or no terminal; errors ignored; decided in #9). Tests never reach the
+  real registry.
 - **Dependencies**: none at runtime. Node.js 20+ and ESM only. Adding a dependency is a design
   decision, not a convenience.
 - **Packaging**: `package.json` `files` limits what is published. Check `npm pack --dry-run` when
