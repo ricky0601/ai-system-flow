@@ -67,6 +67,48 @@ for (const [mode, expectedError] of failures) {
   });
 }
 
+test('a failing onStop still stops the POSIX process group and reports the run error', posixOnly, async () => {
+  let pids;
+  const listeners = signalListeners();
+  try {
+    await assert.rejects(runAgentProcess({
+      resolved: { command: process.execPath, prefixArgs: [], shell: false },
+      args: ['-e', agent],
+      label: 'Test agent',
+      timeoutMs: 5000,
+      onLine(line) {
+        pids = JSON.parse(line);
+        throw new Error('Rejected test output');
+      },
+      onStop() {
+        throw new Error('onStop failed');
+      },
+    }), /Rejected test output/);
+    assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
+    assert.equal(isRunning(pids.parent), false, 'agent was stopped');
+    for (let i = 0; i < 20 && isRunning(pids.child); i++) await delay(25);
+    assert.equal(isRunning(pids.child), false, 'agent descendant was stopped');
+  } finally {
+    for (const pid of Object.values(pids ?? {})) {
+      if (isRunning(pid)) process.kill(pid, 'SIGKILL');
+    }
+  }
+});
+
+test('a falsy value thrown from onLine fails the run', async () => {
+  for (const thrown of [null, undefined, 0, '']) {
+    await assert.rejects(runAgentProcess({
+      resolved: { command: process.execPath, prefixArgs: [], shell: false },
+      args: ['-e', "process.stdout.write('line\\n'); setTimeout(() => {}, 10_000);"],
+      label: 'Test agent',
+      timeoutMs: 5000,
+      onLine() {
+        throw thrown;
+      },
+    }), /Test agent output was rejected/, JSON.stringify(thrown));
+  }
+});
+
 test('stops checking output once a line was rejected', async () => {
   const lines = [];
   await assert.rejects(runAgentProcess({

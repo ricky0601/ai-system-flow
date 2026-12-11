@@ -234,7 +234,13 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
         groupStopped = false;
         return resolve(value);
       }
-      onStop?.(error);
+      // The process group is stopped below even if the notification fails;
+      // the run's own error is the one reported.
+      try {
+        onStop?.(error);
+      } catch {
+        // ignored
+      }
       if (grouped && child.pid !== undefined) {
         // A descendant can retain the group even after the agent exits. Stop
         // the entire group, including processes that ignore SIGTERM.
@@ -274,7 +280,8 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       try {
         onLine(line);
       } catch (error) {
-        finish(error);
+        // Any thrown value fails the run, even a falsy one.
+        finish(error || new AgentError(`${label} output was rejected.`));
       }
     };
 
