@@ -135,7 +135,8 @@ Mac for changes that could behave differently there, and add `macos-latest` back
 - Stopping a run must end the whole process tree and wait for exit before cleanup (Windows keeps
   the working folder locked).
 - Changes to process spawning should go through a pull request so the Windows CI jobs run,
-  including `ci/windows-smoke.mjs`.
+  including `ci/windows-smoke.mjs`. A draft runs only `test (windows-latest, 20)` and
+  `release-toolchain`; the smoke test and the other platforms run once it is ready for review.
 
 ## Tests
 
@@ -154,6 +155,9 @@ Mac for changes that could behave differently there, and add `macos-latest` back
 - Conventional commit messages in English (`feat(scope):`, `fix:`, `chore:`, `ci:`), one concern
   per commit, body explaining why. No `Co-authored-by` trailers.
 - Stage files explicitly; never `git add .`.
+- Open pull requests as drafts while they are being worked on and reviewed; mark them ready for
+  review when done. A draft runs two CI jobs, a ready pull request all of them, and a new push
+  cancels the run for the previous head (`.github/workflows/test.yml`, decided in #24).
 - Release: `npm version patch|minor` then `git push --follow-tags`. The `publish` workflow
   (`.github/workflows/publish.yaml`) checks that the tag matches `package.json`, runs the tests,
   and publishes with npm trusted publishing and provenance. Do not run `npm publish` locally.
