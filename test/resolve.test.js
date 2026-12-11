@@ -42,6 +42,18 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
     realpath: (file) => (file === '/opt/tools' ? '/repo/node_modules/.bin' : file),
   });
   assert.deepEqual(linked, { aboveProject: '/opt/tools/codex' });
+  // Also when the workspace's node_modules itself is a link to another folder.
+  const aliased = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/opt/alias' }, exists: () => true, projectRoot,
+    realpath: (file) => ({ '/opt/alias': '/ext/nm/.bin', '/repo/node_modules/.bin': '/ext/nm/.bin' })[file] ?? file,
+  });
+  assert.deepEqual(aliased, { aboveProject: '/opt/alias/codex' });
+  // And a codex in an allowed folder that links to one in the workspace root's bin folder.
+  const fileLink = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/usr/local/bin' }, exists: () => true, projectRoot,
+    realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/.bin/codex' : file),
+  });
+  assert.deepEqual(fileLink, { aboveProject: '/usr/local/bin/codex' });
 
   assert.deepEqual(resolveCodexCommand({ platform: 'linux', env: { PATH: '/repo/node_modules/.bin' }, exists: () => true, projectRoot }), { aboveProject: '/repo/node_modules/.bin/codex' });
   assert.deepEqual(
