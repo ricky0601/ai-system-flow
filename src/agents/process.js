@@ -33,12 +33,18 @@ const STOP_WAIT_MS = 5000;
 // every run: stopping ai-system-flow inside a per-run handler would leave the
 // groups of the other runs going.
 const suspendable = new Set();
+// Set from a suspension until the SIGCONT that ends it is handled, so a
+// second Ctrl+Z already queued then does not stop ai-system-flow again.
+let suspended = false;
 function onSuspend() {
+  if (suspended) return;
+  suspended = true;
   for (const run of suspendable) run.suspend();
   // SIGTSTP no longer stops this process once it is handled; SIGSTOP does.
   process.kill(process.pid, 'SIGSTOP');
 }
 function onContinue() {
+  suspended = false;
   for (const run of suspendable) run.resume();
 }
 function followSuspend(run) {
@@ -52,6 +58,7 @@ function unfollowSuspend(run) {
   if (!suspendable.delete(run) || suspendable.size > 0) return;
   process.off('SIGTSTP', onSuspend);
   process.off('SIGCONT', onContinue);
+  suspended = false;
 }
 
 /** Quotes one argument for a cmd.exe command line that ends in a program using the usual Windows argv rules. */
@@ -175,6 +182,7 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     let timer = null;
     let deadline = 0;
     let remaining = null; // time left while suspended
+    let groupStopped = false;
     let listening = false;
 
     const onTimeout = () => finish(new AgentError(`${label} did not finish within ${Math.round(timeoutMs / 60_000)} minutes.`));
@@ -193,9 +201,11 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
           remaining = Math.max(0, deadline - performance.now());
         }
         signalGroup('SIGSTOP');
+        groupStopped = true;
       },
       resume() {
-        signalGroup('SIGCONT');
+        if (groupStopped) signalGroup('SIGCONT');
+        groupStopped = false;
         if (remaining === null) return;
         deadline = performance.now() + remaining;
         timer = setTimeout(onTimeout, remaining);
@@ -207,6 +217,10 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
       if (!listening) return;
       listening = false;
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      // After fg, the run can end before the SIGCONT handler runs (its close
+      // event comes first); descendants left in its group must not stay stopped.
+      if (groupStopped) signalGroup('SIGCONT');
+      groupStopped = false;
       unfollowSuspend(run);
     };
 

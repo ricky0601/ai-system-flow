@@ -116,49 +116,53 @@ test('a stopped POSIX agent does not wait forever for a descendant that left its
 
 // Stands in for ai-system-flow: two agent runs at once, as an analysis does.
 // Each agent starts a descendant in its group, reports both pids, and ends
-// after about a second of its own running time. The time limit is shorter
+// after about two seconds of its own running time. The time limit is shorter
 // than the suspension the test makes. Suspending the test runner itself is
 // not possible, hence a separate process.
 const suspendAgent = `
-  const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20_000)'], { stdio: 'ignore' });
+  const worker = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30_000)'], { stdio: 'ignore' });
   process.stdout.write(JSON.stringify({ agent: process.pid, worker: worker.pid }) + '\\n');
   let ticks = 0;
   const tick = setInterval(() => {
-    if (++ticks < 20) return;
+    if (++ticks < 40) return;
     clearInterval(tick);
     process.exit(0);
   }, 50);
 `;
 const suspendCli = `
   const { runAgentProcess } = await import(${JSON.stringify(new URL('../src/agents/process.js', import.meta.url).href)});
-  const pids = [];
+  const listeners = () => ['SIGTSTP', 'SIGCONT'].map((signal) => process.listenerCount(signal));
+  const write = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+  write({ idle: listeners() });
+  // Two Ctrl+Z already queued when the first is handled, made deterministic.
+  process.on('SIGUSR2', () => {
+    process.emit('SIGTSTP', 'SIGTSTP');
+    process.emit('SIGTSTP', 'SIGTSTP');
+  });
   const run = () => runAgentProcess({
     resolved: { command: process.execPath, prefixArgs: [], shell: false },
     args: ['-e', ${JSON.stringify(suspendAgent)}],
     label: 'Test agent',
-    timeoutMs: 1500,
-    onLine(line) {
-      pids.push(JSON.parse(line));
-      if (pids.length === 2) process.stdout.write(JSON.stringify({ pids }) + '\\n');
-    },
+    timeoutMs: 3000,
+    onLine: (line) => write({ started: JSON.parse(line) }),
   });
   const results = await Promise.allSettled([run(), run()]);
-  const listeners = ['SIGTSTP', 'SIGCONT'].map((signal) => process.listenerCount(signal));
-  process.stdout.write(JSON.stringify({ results: results.map((r) => r.status === 'fulfilled' ? r.value.code : r.reason.message), listeners }) + '\\n');
+  write({ results: results.map((r) => r.status === 'fulfilled' ? r.value.code : r.reason.message), listeners: listeners() });
 `;
 
-/** The ps state letter of a process: T when stopped, '' when gone. */
+/** The ps state letter of a process: T when stopped by job control, '' when gone. */
 function stateOf(pid) {
-  const status = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  const status = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 });
   if (status.error) throw status.error;
   return status.stdout.trim().slice(0, 1);
 }
-async function until(condition, what) {
-  for (let i = 0; i < 100 && !condition(); i += 1) await delay(20);
+async function until(condition, what, ms = 5000) {
+  const end = performance.now() + ms;
+  while (!condition() && performance.now() < end) await delay(20);
   assert.ok(condition(), what);
 }
 
-test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg continues them', { ...posixOnly, timeout: 20_000 }, async () => {
+test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg continues them', { ...posixOnly, timeout: 30_000 }, async () => {
   const cli = spawn(process.execPath, ['--input-type=module', '-e', suspendCli], { stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = [];
   let buffer = '';
@@ -171,26 +175,42 @@ test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg cont
     }
   });
   const exited = new Promise((resolve) => cli.on('close', resolve));
-  let all = [];
+  // Every process the test started, recorded as soon as it is reported.
+  const pids = () => lines.filter((line) => line.started).flatMap(({ started }) => [started.agent, started.worker]);
   try {
-    await until(() => lines[0]?.pids, 'both agents started');
-    all = lines[0].pids.flatMap(({ agent, worker }) => [agent, worker]);
+    await until(() => lines.length > 0, 'the stand-in started');
+    assert.deepEqual(lines[0], { idle: [0, 0] }, 'no handler while no agent runs');
+    await until(() => pids().length === 4, 'both agents started');
+    const agents = pids();
 
     // What the terminal sends on Ctrl+Z.
     cli.kill('SIGTSTP');
-    await until(() => [cli.pid, ...all].every((pid) => stateOf(pid) === 'T'), 'ai-system-flow, both agents, and their descendants are stopped');
-    // Longer than the 1.5 s time limit: suspended time must not count.
-    await delay(2000);
-    assert.ok(all.every((pid) => stateOf(pid) === 'T'), 'the agents stay stopped');
+    await until(() => [cli.pid, ...agents].every((pid) => stateOf(pid) === 'T'), 'ai-system-flow, both agents, and their descendants are stopped');
+    // Longer than the 3 s time limit: suspended time must not count.
+    await delay(3500);
+    assert.ok([cli.pid, ...agents].every((pid) => stateOf(pid) === 'T'), 'everything stays stopped');
 
     // What the shell sends on fg.
     cli.kill('SIGCONT');
-    await exited;
-    assert.deepEqual(lines[1], { results: [0, 0], listeners: [0, 0] }, 'both runs finished normally and released the handlers');
+    const workers = lines.filter((line) => line.started).map(({ started }) => started.worker);
+    await until(() => workers.every((pid) => !['T', ''].includes(stateOf(pid))), 'the descendants run again');
+
+    // Two queued Ctrl+Z stop once, so one fg is enough.
+    cli.kill('SIGUSR2');
+    await until(() => [cli.pid, ...agents].every((pid) => stateOf(pid) === 'T'), 'stopped again');
+    cli.kill('SIGCONT');
+    await until(() => [cli.pid, ...workers].every((pid) => !['T', ''].includes(stateOf(pid))), 'one fg continues ai-system-flow and the descendants');
+    const code = await Promise.race([exited, delay(15_000).then(() => 'still running')]);
+    assert.equal(code, 0, 'the stand-in finished');
+    assert.deepEqual(lines.at(-1), { results: [0, 0], listeners: [0, 0] }, 'both runs finished normally and released the handlers');
   } finally {
-    if (cli.exitCode === null) cli.kill('SIGKILL');
-    for (const pid of all) {
-      if (stateOf(pid)) process.kill(pid, 'SIGKILL');
+    // A failed run can leave processes stopped: continue, then end them.
+    for (const pid of [cli.pid, ...pids()]) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // already gone
+      }
     }
   }
 });
