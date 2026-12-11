@@ -58,8 +58,20 @@ test('asks the npm registry with an agent of its own and reports only a newer x.
   assert.equal(await check(url), '0.10.0', 'compared as numbers, not text');
   version = '1.0.0';
   assert.equal(await check(url), '1.0.0');
-  for (version of ['0.4.0', '0.3.9', '0.4.1-beta.1', '9.9.9\n\u001b]0;x\u0007', 'latest', 4, undefined]) {
+  version = '0.4.1';
+  assert.equal(await check(url), '0.4.1', 'a patch release');
+  const huge = '9'.repeat(20);
+  for (version of ['0.4.0', '0.3.9', '0.4.1-beta.1', '0.4.1+build', 'v0.5.0', '00.5.0', '0.05.0', `${huge}.0.0`, `1.0.${'1'.repeat(70)}`, '9.9.9\n\u001b]0;x\u0007', 'latest', 4, undefined]) {
     assert.equal(await check(url), null, JSON.stringify(version));
+  }
+
+  // The installed version may be a prerelease or carry build metadata.
+  version = '0.4.0';
+  assert.equal(await check(url, { current: '0.4.0-beta.1' }), '0.4.0', 'a release is newer than its prerelease');
+  assert.equal(await check(url, { current: '0.4.0+local' }), null, 'build metadata is not a newer version');
+  assert.equal(await check(url, { current: '0.3.0+local' }), '0.4.0');
+  for (const current of ['v0.3.0', '0.3', '01.0.0', '']) {
+    assert.equal(await check(url, { current }), null, `installed ${JSON.stringify(current)}`);
   }
 });
 

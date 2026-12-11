@@ -4,18 +4,32 @@
 import https from 'node:https';
 
 const LATEST_URL = 'https://registry.npmjs.org/ai-system-flow/latest';
-const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
+// npm's answer must be a plain release; the installed version may carry a
+// prerelease or build suffix (a local checkout). No leading zeros.
+const NUMBER = '(0|[1-9]\\d*)';
+const RELEASE = new RegExp(`^${NUMBER}\\.${NUMBER}\\.${NUMBER}$`);
+const INSTALLED = new RegExp(`^${NUMBER}\\.${NUMBER}\\.${NUMBER}(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$`);
+const MAX_VERSION_LENGTH = 64;
 // The answer is about 2 KB; anything far larger is not read to the end.
 const MAX_BYTES = 1024 * 1024;
 
+function parse(pattern, version) {
+  if (version.length > MAX_VERSION_LENGTH) return null;
+  const match = pattern.exec(version);
+  if (!match) return null;
+  const numbers = match.slice(1, 4).map(Number);
+  return numbers.every(Number.isSafeInteger) ? { numbers, prerelease: Boolean(match[4]) } : null;
+}
+
 function isNewer(latest, current) {
-  const a = VERSION.exec(latest);
-  const b = VERSION.exec(current);
+  const a = parse(RELEASE, latest);
+  const b = parse(INSTALLED, current);
   if (!a || !b) return false;
-  for (let i = 1; i <= 3; i += 1) {
-    if (Number(a[i]) !== Number(b[i])) return Number(a[i]) > Number(b[i]);
+  for (let i = 0; i < 3; i += 1) {
+    if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] > b.numbers[i];
   }
-  return false;
+  // A release is newer than a prerelease of the same version.
+  return b.prerelease;
 }
 
 /**
