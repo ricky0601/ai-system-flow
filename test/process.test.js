@@ -178,9 +178,9 @@ test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg cont
   // Every process the test started, recorded as soon as it is reported.
   const pids = () => lines.filter((line) => line.started).flatMap(({ started }) => [started.agent, started.worker]);
   try {
-    await until(() => lines.length > 0, 'the stand-in started');
-    assert.deepEqual(lines[0], { idle: [0, 0] }, 'no handler while no agent runs');
+    // Pids first, so that cleanup knows every process if a check below fails.
     await until(() => pids().length === 4, 'both agents started');
+    assert.deepEqual(lines[0], { idle: [0, 0] }, 'no handler while no agent runs');
     const agents = pids();
 
     // What the terminal sends on Ctrl+Z.
@@ -200,7 +200,9 @@ test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg cont
     await until(() => [cli.pid, ...agents].every((pid) => stateOf(pid) === 'T'), 'stopped again');
     cli.kill('SIGCONT');
     await until(() => [cli.pid, ...workers].every((pid) => !['T', ''].includes(stateOf(pid))), 'one fg continues ai-system-flow and the descendants');
-    const code = await Promise.race([exited, delay(15_000).then(() => 'still running')]);
+    const watchdog = new AbortController();
+    const code = await Promise.race([exited, delay(15_000, 'still running', { signal: watchdog.signal })]);
+    watchdog.abort();
     assert.equal(code, 0, 'the stand-in finished');
     assert.deepEqual(lines.at(-1), { results: [0, 0], listeners: [0, 0] }, 'both runs finished normally and released the handlers');
   } finally {
