@@ -91,7 +91,7 @@ Later runs re-send only the batches whose files changed, plus one synthesis call
 
 ## How analysis works
 
-On macOS and Linux, timing out or interrupting a non-interactive agent run stops its local process group before cleanup.
+On macOS and Linux, timing out or interrupting a non-interactive agent run stops its local process group before cleanup. Suspending ai-system-flow with Ctrl+Z suspends the running agents too, `fg` or `bg` continues them, and time spent suspended does not count against the time limit.
 
 1. Files are split into batches with line numbers.
 2. For each batch, the agent extracts components, relations, and entrypoints, each with a cited `file:line` and an exact quote.
