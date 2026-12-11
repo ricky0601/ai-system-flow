@@ -207,7 +207,7 @@ export async function loginClaude({ command } = {}) {
   if (code !== 0) throw new AgentError(`${LABEL} sign-in did not complete. ${CLAUDE_SIGN_IN}`);
 }
 
-/** command overrides the resolved CLI, for tests. */
+/** command is a resolveClaudeCommand result; without one, Claude Code is looked up on PATH. */
 export function createClaudeRunner({ timeoutMs = 15 * 60_000, command, model = 'sonnet' } = {}) {
   return async function runAgent({ prompt, schema, onStop, stopped }) {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'ai-system-flow-'));
