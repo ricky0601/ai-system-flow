@@ -228,7 +228,8 @@ test('a draft pull request runs Windows on Node 20 and release-toolchain; everyt
   const lines = readWorkflow('test.yml');
   const jobsAt = lines.indexOf('jobs:');
   assert.notEqual(jobsAt, -1, 'workflow jobs:');
-  const jobs = lines.slice(jobsAt + 1)
+  const jobsEnd = lines.findIndex((line, i) => i > jobsAt && line.trim() && !isComment(line) && indentOf(line) === 0);
+  const jobs = lines.slice(jobsAt + 1, jobsEnd === -1 ? undefined : jobsEnd)
     .filter((line) => line.trim() && !isComment(line) && indentOf(line) === 2)
     .map((line) => key(line, 'jobs')[0]);
   assert.deepEqual([...jobs].sort(), ['release-toolchain', 'test', 'windows-codex'], 'the three jobs, and no other');
@@ -239,10 +240,18 @@ test('a draft pull request runs Windows on Node 20 and release-toolchain; everyt
     for (const k of [...SKIPS, 'needs']) assert.ok(!keys.includes(k), `${name} has no ${k}`);
   }
   const job = jobLines(lines, 'test');
-  assert.ok(job.includes('    runs-on: ${{ matrix.os }}') && job.includes('      - run: npm test'), 'test runs npm test on the matrix OS');
   const start = job.indexOf('      matrix:');
   assert.notEqual(start, -1, 'test has a matrix');
   const end = job.findIndex((line, i) => i > start && line.trim() && !isComment(line) && indentOf(line) <= 6);
+  // parseJob reads one level of nesting, so the strategy block is left out here.
+  const strategy = job.indexOf('    strategy:');
+  const steps = parseJob(['  test:', ...job.slice(0, strategy), ...job.slice(end)], 'test');
+  assert.equal(steps.keys['runs-on'], '${{ matrix.os }}');
+  for (const step of steps.steps) assert.deepEqual(skippable(step), [], 'no test step has a condition, may fail, or changes shell');
+  const setup = stepIndex(steps, (step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.ok(setup >= 0, 'test sets up Node');
+  assert.deepEqual(steps.steps[setup].with, { 'node-version': '${{ matrix.node }}' }, 'on the matrix Node');
+  assert.ok(stepIndex(steps, (step) => step.run === 'npm test') > setup, 'then runs exactly "npm test"');
   const matrix = Object.fromEntries(job.slice(start + 1, end)
     .filter((line) => line.trim() && !isComment(line))
     .map((line) => {
