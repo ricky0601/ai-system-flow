@@ -89,11 +89,11 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
 
 test('the agent\'s PATH leaves out every folder that is skipped or holds a refused candidate', () => {
   const projectRoot = '/repo/packages/web';
-  const env = { PATH: '/usr/local/bin:/repo/node_modules/tool/bin:/opt/codex:/home/me/bin' };
+  const env = { PATH: '/usr/local/bin:/repo/node_modules/tool/bin:/opt/codex:/opt/later:/repo/packages/node_modules/x/bin:/home/me/bin' };
   const resolved = resolveCodexCommand({
-    platform: 'linux', env, exists: (file) => file !== '/repo/node_modules/tool/bin/codex', projectRoot,
-    // /usr/local/bin/codex links into the workspace root's dependencies.
-    realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/evil/codex.js' : file),
+    platform: 'linux', env, exists: (file) => !['/repo/node_modules/tool/bin/codex', '/home/me/bin/codex'].includes(file), projectRoot,
+    // /usr/local/bin/codex and /opt/later/codex link into the workspace root's dependencies.
+    realpath: (file) => (['/usr/local/bin/codex', '/opt/later/codex'].includes(file) ? '/repo/node_modules/evil/codex.js' : file),
   });
   assert.equal(resolved.command, '/opt/codex/codex');
   assert.deepEqual(resolved.env, { PATH: '/opt/codex:/home/me/bin' }, 'folders after the selected one are checked too');
@@ -216,7 +216,7 @@ test('opens the browser and stops Windows runs with system programs, never from 
   assert.equal(browserCommand(url, { platform: 'linux', env, projectRoot: '/work/app', exists: () => false }), null);
 });
 
-test('every agent is looked up with the project folder from the CLI', async () => {
+test('every agent registry entry passes the project folder to its lookup', async () => {
   const project = await tempDir();
   const bin = path.join(project, 'node_modules', '.bin');
   await mkdir(bin, { recursive: true });
