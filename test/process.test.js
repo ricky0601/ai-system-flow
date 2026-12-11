@@ -206,9 +206,9 @@ async function until(condition, what, ms = 5000) {
   while (!condition() && performance.now() < end) await delay(20);
   assert.ok(condition(), what);
 }
-
-test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg continues them', { ...posixOnly, timeout: 30_000 }, async () => {
-  const cli = spawn(process.execPath, ['--input-type=module', '-e', suspendCli], { stdio: ['ignore', 'pipe', 'inherit'] });
+/** Starts a stand-in script and collects the JSON lines it writes. */
+function startStandIn(script) {
+  const cli = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
   const lines = [];
   let buffer = '';
   cli.stdout.setEncoding('utf8').on('data', (chunk) => {
@@ -220,6 +220,20 @@ test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg cont
     }
   });
   const exited = new Promise((resolve) => cli.on('close', resolve));
+  return { cli, lines, exited };
+}
+function killAll(pids) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // already gone
+    }
+  }
+}
+
+test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg continues them', { ...posixOnly, timeout: 30_000 }, async () => {
+  const { cli, lines, exited } = startStandIn(suspendCli);
   // Every process the test started, recorded as soon as it is reported.
   const pids = () => lines.filter((line) => line.started).flatMap(({ started }) => [started.agent, started.worker]);
   try {
@@ -252,13 +266,75 @@ test('Ctrl+Z suspends every running agent group with ai-system-flow, and fg cont
     assert.deepEqual(lines.at(-1), { results: [0, 0], listeners: [0, 0] }, 'both runs finished normally and released the handlers');
   } finally {
     // A failed run can leave processes stopped: continue, then end them.
-    for (const pid of [cli.pid, ...pids()]) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // already gone
-      }
-    }
+    killAll([cli.pid, ...pids()]);
+  }
+});
+
+// Stands in for ai-system-flow, one run after another, and records the
+// signals sent to agent groups. 1: the run's close comes before its SIGCONT
+// handler (the handler is removed to force this order). 2: the next run, with
+// a 3 s limit, is suspended after 1.5 s.
+const suspendOrderCli = `
+  const { runAgentProcess } = await import(${JSON.stringify(new URL('../src/agents/process.js', import.meta.url).href)});
+  const write = (value) => process.stdout.write(JSON.stringify(value) + '\\n');
+  const sent = [];
+  const kill = process.kill;
+  process.kill = (pid, signal) => {
+    if (pid < 0) sent.push(signal);
+    return kill.call(process, pid, signal);
+  };
+  const run = (phase, agent, timeoutMs, onStart) => runAgentProcess({
+    resolved: { command: process.execPath, prefixArgs: [], shell: false },
+    args: ['-e', agent],
+    label: 'Test agent',
+    timeoutMs,
+    onLine(line) {
+      onStart?.();
+      write({ phase, started: JSON.parse(line) });
+    },
+  }).then((result) => result.code, (error) => error.message).then((result) => write({ phase, result, sent: sent.splice(0) }));
+  await run(1, ${JSON.stringify(suspendAgent)}, 30_000, () => {
+    for (const listener of process.listeners('SIGCONT')) process.off('SIGCONT', listener);
+  });
+  await run(2, "process.stdout.write(JSON.stringify({ agent: process.pid }) + '\\\\n'); setTimeout(() => {}, 30_000);", 3000);
+`;
+
+test('a suspended run continues its group when it ends first and keeps its unspent time', { ...posixOnly, timeout: 30_000 }, async () => {
+  const { cli, lines, exited } = startStandIn(suspendOrderCli);
+  const started = (phase) => lines.find((line) => line.phase === phase && line.started)?.started;
+  const ended = (phase) => lines.find((line) => line.phase === phase && 'result' in line);
+  const pids = () => lines.filter((line) => line.started).flatMap(({ started }) => Object.values(started));
+  try {
+    // 1. fg continues only ai-system-flow, then the agent alone: it ends
+    // with its descendant still stopped.
+    await until(() => started(1), 'first agent started');
+    const first = started(1);
+    cli.kill('SIGTSTP');
+    await until(() => [cli.pid, first.agent, first.worker].every((pid) => stateOf(pid) === 'T'), 'first run suspended');
+    cli.kill('SIGCONT');
+    await until(() => stateOf(cli.pid) !== 'T', 'ai-system-flow continued');
+    process.kill(first.agent, 'SIGCONT');
+    await until(() => ended(1), 'first run ended');
+    assert.deepEqual(ended(1), { phase: 1, result: 0, sent: ['SIGSTOP', 'SIGCONT'] }, 'the run continued its own group');
+    await until(() => !['T', ''].includes(stateOf(first.worker)), 'its descendant runs again');
+
+    // 2. The first suspension's SIGCONT was never handled; Ctrl+Z still works,
+    // and the limit after fg is what was left of it.
+    await until(() => started(2), 'second agent started');
+    await delay(1500);
+    cli.kill('SIGTSTP');
+    await until(() => [cli.pid, started(2).agent].every((pid) => stateOf(pid) === 'T'), 'second run suspended');
+    await delay(3500);
+    assert.equal(ended(2), undefined, 'no timeout while suspended');
+    const resumed = performance.now();
+    cli.kill('SIGCONT');
+    await until(() => ended(2), 'second run timed out');
+    const left = performance.now() - resumed;
+    assert.match(ended(2).result, /did not finish/);
+    assert.ok(left > 400 && left < 2500, `timed out ${Math.round(left)} ms after fg, with about 1.5 s of the 3 s left`);
+    assert.equal(await exited, 0, 'the stand-in finished');
+  } finally {
+    killAll([cli.pid, ...pids()]);
   }
 });
 
