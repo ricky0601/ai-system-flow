@@ -4,7 +4,7 @@ import { ChildProcess, spawn, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AgentInterruptedError, inEmptyFolder, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
+import { AgentError, AgentInterruptedError, inEmptyFolder, runAgentProcess, runAttachedProcess } from '../src/agents/process.js';
 import { tempDir } from './helpers.js';
 
 const worker = `
@@ -69,6 +69,7 @@ for (const [mode, expectedError] of failures) {
 
 test('a failing onStop still stops the POSIX process group and reports the run error', posixOnly, async () => {
   let pids;
+  let notified;
   const listeners = signalListeners();
   try {
     await assert.rejects(runAgentProcess({
@@ -80,10 +81,12 @@ test('a failing onStop still stops the POSIX process group and reports the run e
         pids = JSON.parse(line);
         throw new Error('Rejected test output');
       },
-      onStop() {
+      onStop(error) {
+        notified = error;
         throw new Error('onStop failed');
       },
     }), /Rejected test output/);
+    assert.match(notified?.message ?? '', /Rejected test output/, 'onStop was told the run error');
     assert.deepEqual(signalListeners(), listeners, 'signal handling was released');
     assert.equal(isRunning(pids.parent), false, 'agent was stopped');
     for (let i = 0; i < 20 && isRunning(pids.child); i++) await delay(25);
@@ -105,7 +108,7 @@ test('a falsy value thrown from onLine fails the run', async () => {
       onLine() {
         throw thrown;
       },
-    }), /Test agent output was rejected/, JSON.stringify(thrown));
+    }), (error) => error instanceof AgentError && error.message === 'Test agent output was rejected.', JSON.stringify(thrown));
   }
 });
 
