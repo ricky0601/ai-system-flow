@@ -32,9 +32,12 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
   assert.deepEqual(resolved.env, { PATH: `${npxCache}:${mise}` });
   assert.equal(resolveCodexCommand({ platform: 'linux', env: { PATH: `/repo/node_modules/.bin:${mise}` }, exists: () => true, projectRoot }).command, `${mise}/codex`, 'a version manager install is used');
 
-  // Only the exact node_modules/.bin pair is skipped.
-  for (const dir of ['/repo/node_modules/.binx', '/repo/node_modules2/.bin', '/repo/.bin', '/repo/node_modules/.bin/sub']) {
+  // Folders that only look similar are used; anything in those node_modules is not.
+  for (const dir of ['/repo/node_modules2/.bin', '/repo/.bin', '/repo/packages/node_modules_old/.bin']) {
     assert.equal(resolveCodexCommand({ platform: 'linux', env: { PATH: dir }, exists: () => true, projectRoot }).command, `${dir}/codex`, dir);
+  }
+  for (const dir of ['/repo/node_modules/.binx', '/repo/node_modules/.bin/sub']) {
+    assert.deepEqual(resolveCodexCommand({ platform: 'linux', env: { PATH: dir }, exists: () => true, projectRoot }), { aboveProject: `${dir}/codex` }, dir);
   }
   // A link to the workspace root's bin folder is skipped too.
   const linked = resolveCodexCommand({
@@ -54,6 +57,18 @@ test('skips node_modules/.bin of the folders above the project, as npx adds them
     realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/.bin/codex' : file),
   });
   assert.deepEqual(fileLink, { aboveProject: '/usr/local/bin/codex' });
+  // Through the npm .bin link, which leads on to the package's own file.
+  const throughBin = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/usr/local/bin' }, exists: () => true, projectRoot,
+    realpath: (file) => (file === '/usr/local/bin/codex' ? '/repo/node_modules/@openai/codex/bin/codex.js' : file),
+  });
+  assert.deepEqual(throughBin, { aboveProject: '/usr/local/bin/codex' });
+  // An npm global install links into its own node_modules, which is not above the project.
+  const global = resolveCodexCommand({
+    platform: 'linux', env: { PATH: '/usr/local/bin' }, exists: () => true, projectRoot,
+    realpath: (file) => (file === '/usr/local/bin/codex' ? '/usr/local/lib/node_modules/@openai/codex/bin/codex.js' : file),
+  });
+  assert.equal(global.command, '/usr/local/bin/codex');
 
   assert.deepEqual(resolveCodexCommand({ platform: 'linux', env: { PATH: '/repo/node_modules/.bin' }, exists: () => true, projectRoot }), { aboveProject: '/repo/node_modules/.bin/codex' });
   assert.deepEqual(
