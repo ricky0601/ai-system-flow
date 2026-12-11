@@ -189,8 +189,10 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
     const signalGroup = (signal) => {
       try {
         process.kill(-child.pid, signal);
+        return true;
       } catch {
         // The group has already exited; its close event ends the run.
+        return false;
       }
     };
     // Time spent suspended does not count against the time limit.
@@ -200,8 +202,9 @@ export function runAgentProcess({ resolved, args, env, label, notInstalled, cwd,
           clearTimeout(timer);
           remaining = Math.max(0, deadline - performance.now());
         }
-        signalGroup('SIGSTOP');
-        groupStopped = true;
+        // A group that could not be stopped is not continued later: its
+        // number may belong to another group by then.
+        groupStopped = signalGroup('SIGSTOP');
       },
       resume() {
         if (groupStopped) signalGroup('SIGCONT');
