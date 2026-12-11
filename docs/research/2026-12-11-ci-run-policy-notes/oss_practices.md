@@ -328,7 +328,7 @@ jobs:
 
 ### Gaps
 
-- Negative findings are limited to examined workflows; branch protections, required checks, external CI, GitHub App behavior and fork approval settings are not inferred from YAML alone. Queue confirmation is positive for TypeScript, Node and Rust; no native trigger was observed for other listed CI workflows (some GitHub branch-rules calls were rate limited). Exact aggregate Next/Rust job count depends on conditions; cited counts are suites/configurations, not billable runs.
+- Negative findings are limited to examined workflows; branch protections, required checks, external CI, GitHub App behavior and fork approval settings are not inferred from YAML alone. Merge queues were confirmed for TypeScript (GitHub native) and for Node and Rust (custom integrations, not GitHub's native queue); no native trigger was observed for other listed CI workflows (some GitHub branch-rules calls were rate limited). Exact aggregate Next/Rust job count depends on conditions; cited counts are suites/configurations, not billable runs.
 
 ## 2. How common are these patterns in the sample?
 
