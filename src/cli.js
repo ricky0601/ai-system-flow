@@ -42,9 +42,14 @@ export async function main(argv, { cwd = process.cwd(), out = console.log, err =
   let update = null;
   // Started by "start" alongside its work; the notice comes last, after the
   // web view's address or the error that ended the run.
-  const startUpdateCheck = async () => {
-    const current = await packageVersion();
-    update = checkUpdate({ current }).then((latest) => latest && updateNotice(latest, current), () => null);
+  // Never awaited by start, and no failure of it reaches start.
+  const startUpdateCheck = () => {
+    update = packageVersion()
+      .then(async (current) => {
+        const latest = await checkUpdate({ current });
+        return latest && updateNotice(latest, current);
+      })
+      .catch(() => null);
   };
   const code = await runCommand(argv, { cwd, out, err, startUpdateCheck });
   const notice = await update;
@@ -162,8 +167,8 @@ export async function analyzeAndSave({ cwd, config, out, fresh = false, runAgent
 }
 
 async function start({ cwd, flags, out, startUpdateCheck }) {
+  startUpdateCheck();
   const config = await loadConfig(cwd);
-  await startUpdateCheck();
   const outputFile = path.join(cwd, OUTPUT_DIR, 'analysis.json');
   let analysis;
 
