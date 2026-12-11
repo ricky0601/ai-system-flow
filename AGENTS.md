@@ -159,7 +159,7 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   review when done, and merge only after the run that starts then has passed. A draft runs two CI
   jobs, a ready pull request all of them, and a new push cancels the run for the previous head
   (`.github/workflows/test.yml`, decided in #24). Re-running a draft run keeps its two jobs; a
-  full run needs a new push or the ready-for-review event.
+  full run needs a new event (push, reopen, or ready for review) while the PR is not a draft.
 - Release: `npm version patch|minor` then `git push --follow-tags`. The `publish` workflow
   (`.github/workflows/publish.yaml`) checks that the tag matches `package.json`, runs the tests,
   and publishes with npm trusted publishing and provenance. Do not run `npm publish` locally.
