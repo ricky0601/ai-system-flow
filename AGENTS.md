@@ -156,8 +156,10 @@ Mac for changes that could behave differently there, and add `macos-latest` back
   per commit, body explaining why. No `Co-authored-by` trailers.
 - Stage files explicitly; never `git add .`.
 - Open pull requests as drafts while they are being worked on and reviewed; mark them ready for
-  review when done. A draft runs two CI jobs, a ready pull request all of them, and a new push
-  cancels the run for the previous head (`.github/workflows/test.yml`, decided in #24).
+  review when done, and merge only after the run that starts then has passed. A draft runs two CI
+  jobs, a ready pull request all of them, and a new push cancels the run for the previous head
+  (`.github/workflows/test.yml`, decided in #24). Re-running a draft run keeps its two jobs; a
+  full run needs a new push or the ready-for-review event.
 - Release: `npm version patch|minor` then `git push --follow-tags`. The `publish` workflow
   (`.github/workflows/publish.yaml`) checks that the tag matches `package.json`, runs the tests,
   and publishes with npm trusted publishing and provenance. Do not run `npm publish` locally.
